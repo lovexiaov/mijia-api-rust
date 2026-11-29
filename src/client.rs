@@ -1,0 +1,834 @@
+use std::collections::HashMap;
+use std::io::Read;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+
+use crate::auth::Auth;
+use crate::crypto;
+use crate::spec;
+
+
+pub struct HttpResp {
+    pub status: u16,
+    pub body: String,
+    pub location: Option<String>,
+}
+
+
+pub struct Client {
+    pub auth: Auth,
+    agent: ureq::Agent,
+    pub locale: String,
+    base_url: String,
+    login_url: String,
+    service_login_url: String,
+    available_cache: Option<(bool, Instant)>,
+    pending_login: Option<Value>,
+    spec_cache: HashMap<String, Value>,
+    pub sleep_time: f64,
+}
+
+impl Client {
+    pub fn new(path: &str) -> Client {
+        let locale = detect_locale();
+        let service_login_url = format!(
+            "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=mijia&_locale={locale}"
+        );
+        Client {
+            auth: Auth::load(path),
+            agent: ureq::AgentBuilder::new().redirects(0).build(),
+            locale,
+            base_url: "https://api.mijia.tech/app".to_string(),
+            login_url: "https://account.xiaomi.com/longPolling/loginUrl".to_string(),
+            service_login_url,
+            available_cache: None,
+            pending_login: None,
+            spec_cache: HashMap::new(),
+            sleep_time: std::env::var("MIJIA_SLEEP")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0.5),
+        }
+    }
+
+    fn country(&self) -> String {
+        self.locale
+            .split('_')
+            .nth(1)
+            .unwrap_or("CN")
+            .to_string()
+    }
+
+    fn ua(&mut self) -> String {
+        let country = self.country();
+        self.auth.user_agent(&country)
+    }
+
+    fn cookie_api(&mut self) -> String {
+        let device_id = self.auth.device_id();
+        let c_user = self.auth.str("cUserId").unwrap_or("").to_string();
+        let service_token = self.auth.str("serviceToken").unwrap_or("").to_string();
+        let tz = iana_time_zone::get_timezone().unwrap_or_else(|_| "Asia/Shanghai".to_string());
+        let tz_offset = timezone_string();
+        let (is_daylight, dst_offset) = dst_info();
+        format!(
+            "cUserId={c_user};yetAnotherServiceToken={service_token};serviceToken={service_token};timezone_id={tz};timezone={tz_offset};is_daylight={is_daylight};dst_offset={dst_offset};channel=MI_APP_STORE;countryCode={country};PassportDeviceId={device_id};locale={locale}",
+            country = self.country(),
+            locale = self.locale,
+        )
+    }
+
+    fn cookie_service(&mut self) -> String {
+        let device_id = self.auth.device_id();
+        let pass_o = self.auth.pass_o();
+        let pass_token = self.auth.str("passToken").unwrap_or("").to_string();
+        let user_id = self.auth.str("userId").unwrap_or("").to_string();
+        let c_user = self.auth.str("cUserId").unwrap_or("").to_string();
+        format!(
+            "deviceId={device_id};pass_o={pass_o};passToken={pass_token};userId={user_id};cUserId={c_user};uLocale={locale}",
+            locale = self.locale,
+        )
+    }
+
+    pub fn sleep(&self) {
+        if self.sleep_time > 0.0 {
+            std::thread::sleep(Duration::from_secs_f64(self.sleep_time));
+        }
+    }
+
+    // ------------------------------------------------------------ http
+
+    fn http(
+        &mut self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: Option<&str>,
+        timeout: Duration,
+    ) -> Result<HttpResp, String> {
+        let agent = self.agent.clone();
+        let mut req = if method == "POST" {
+            agent.post(url)
+        } else {
+            agent.get(url)
+        };
+        for (k, v) in headers {
+            req = req.set(k, v);
+        }
+        req = req.timeout(timeout);
+
+        let result = match body {
+            Some(b) => req.send_string(b),
+            None => req.call(),
+        };
+        let resp = match result {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => return Err(format!("HTTP 请求失败: {e}")),
+        };
+
+        let status = resp.status();
+        let location = resp.header("location").map(|s| s.to_string());
+        let cookies: Vec<String> = resp
+            .all("set-cookie")
+            .into_iter()
+            .map(|s| s.to_string())
+            .collect();
+
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("读取响应失败: {e}"))?;
+
+        for cookie in cookies {
+            if let Some((k, v)) = cookie.split_once('=') {
+                let v = v.split(';').next().unwrap_or("").trim();
+                self.auth.set(k.trim(), Value::String(v.to_string()));
+            }
+        }
+
+        Ok(HttpResp {
+            status,
+            body: String::from_utf8_lossy(&buf).to_string(),
+            location,
+        })
+    }
+
+    fn http_get_follow(
+        &mut self,
+        url: &str,
+        headers: &[(String, String)],
+        timeout: Duration,
+    ) -> Result<HttpResp, String> {
+        let mut current = url.to_string();
+        for _ in 0..6 {
+            let resp = self.http("GET", &current, headers, None, timeout)?;
+            if (300..400).contains(&resp.status) {
+                if let Some(loc) = resp.location.clone() {
+                    current = if loc.starts_with("http") {
+                        loc
+                    } else {
+                        format!("{}{}", origin(&current), loc)
+                    };
+                    continue;
+                }
+            }
+            return Ok(resp);
+        }
+        Err("重定向次数过多".to_string())
+    }
+
+    fn parse_payload(&self, body: &str, nonce: &str) -> Result<Value, String> {
+        if let Ok(v) = serde_json::from_str::<Value>(body) {
+            return Ok(v);
+        }
+        let ssecurity = self.auth.str("ssecurity").unwrap_or("");
+        let decrypted = crypto::decrypt(ssecurity, nonce, body)?;
+        serde_json::from_str(&decrypted).map_err(|e| format!("响应解析失败: {e}"))
+    }
+
+    // ------------------------------------------------------------ auth
+
+    pub fn available(&mut self) -> bool {
+        for key in ["ua", "ssecurity", "userId", "cUserId", "serviceToken"] {
+            if !self.auth.has(key) {
+                return false;
+            }
+        }
+        if let Some((value, at)) = self.available_cache {
+            if at.elapsed() < Duration::from_secs(60) {
+                return value;
+            }
+        }
+        let ok = self.check_new_msg(false).is_ok();
+        self.available_cache = Some((ok, Instant::now()));
+        ok
+    }
+
+    pub fn check_new_msg(&mut self, refresh_token: bool) -> Result<Value, String> {
+        let begin_at = chrono::Utc::now().timestamp() - 3600;
+        self.request(
+            "/v2/message/v2/check_new_msg",
+            json!({ "begin_at": begin_at }),
+            refresh_token,
+        )
+    }
+
+    pub fn refresh_token(&mut self) -> Result<(), String> {
+        if self.available() {
+            return Ok(());
+        }
+        let location = self.get_location()?;
+        if location["code"].as_i64() == Some(0)
+            && location["message"].as_str() == Some("刷新Token成功")
+        {
+            self.auth.save()?;
+            self.available_cache = Some((true, Instant::now()));
+            Ok(())
+        } else {
+            Err("刷新Token失败，请重新登录".to_string())
+        }
+    }
+
+    fn refresh_if_needed(&mut self) -> Result<(), String> {
+        if self.available() {
+            return Ok(());
+        }
+        self.refresh_token()?;
+        if !self.available() {
+            return Err("凭证失效，请重新登录".to_string());
+        }
+        Ok(())
+    }
+
+    pub fn get_location(&mut self) -> Result<Value, String> {
+        let ua = self.ua();
+        let cookie = self.cookie_service();
+        let headers = vec![
+            ("User-Agent".to_string(), ua.clone()),
+            ("Connection".to_string(), "keep-alive".to_string()),
+            ("Accept-Encoding".to_string(), "gzip".to_string()),
+            (
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+            ("Cookie".to_string(), cookie),
+        ];
+
+        let url = self.service_login_url.clone();
+        let resp = self.http_get_follow(&url, &headers, Duration::from_secs(30))?;
+        let service = parse_service(&resp.body)?;
+        let location = service["location"].as_str().unwrap_or("").to_string();
+        if location.is_empty() {
+            return Err(format!("登录接口返回异常: {}", truncate(&resp.body, 200)));
+        }
+
+        if service["code"].as_i64().unwrap_or(0) == 0 {
+            let api_cookie = self.cookie_api();
+            let api_headers = vec![
+                ("User-Agent".to_string(), ua),
+                ("Connection".to_string(), "keep-alive".to_string()),
+                ("Accept-Encoding".to_string(), "gzip".to_string()),
+                (
+                    "Content-Type".to_string(),
+                    "application/x-www-form-urlencoded".to_string(),
+                ),
+                ("Cookie".to_string(), api_cookie),
+            ];
+            let cb = self.http_get_follow(&location, &api_headers, Duration::from_secs(30))?;
+            if cb.status == 200 && cb.body.trim() == "ok" {
+                if let Some(ssecurity) = service["ssecurity"].as_str() {
+                    self.auth.set_str("ssecurity", ssecurity);
+                }
+                self.auth.save()?;
+                return Ok(json!({ "code": 0, "message": "刷新Token成功" }));
+            }
+        }
+
+        Ok(parse_query(&location))
+    }
+
+    pub fn get_qr_login_data(&mut self) -> Result<Value, String> {
+        let location = self.get_location()?;
+        if location["code"].as_i64() == Some(0)
+            && location["message"].as_str() == Some("刷新Token成功")
+        {
+            return Ok(json!({ "refreshed": true }));
+        }
+
+        let mut pairs: Vec<(String, String)> = location
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        pairs.push(("theme".to_string(), "".to_string()));
+        pairs.push(("bizDeviceType".to_string(), "".to_string()));
+        pairs.push(("_hasLogo".to_string(), "false".to_string()));
+        pairs.push(("_qrsize".to_string(), "240".to_string()));
+        pairs.push((
+            "_dc".to_string(),
+            chrono::Utc::now().timestamp_millis().to_string(),
+        ));
+
+        let url = format!("{}?{}", self.login_url, crypto::form_encode(&pairs));
+        let ua = self.ua();
+        let headers = vec![
+            ("User-Agent".to_string(), ua),
+            ("Accept-Encoding".to_string(), "gzip".to_string()),
+            (
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+            ("Connection".to_string(), "keep-alive".to_string()),
+        ];
+        let resp = self.http("GET", &url, &headers, None, Duration::from_secs(30))?;
+        if resp.status != 200 {
+            return Err(format!("获取二维码失败: HTTP {}", resp.status));
+        }
+        let data = parse_service(&resp.body)?;
+        if data["code"].as_i64().unwrap_or(0) != 0 {
+            return Err(format!("获取二维码失败: {}", data["desc"].as_str().unwrap_or("未知错误")));
+        }
+        Ok(data)
+    }
+
+    pub fn complete_qr_login(&mut self, login_data: &Value, timeout: u64) -> Result<(), String> {
+        let lp = login_data["lp"]
+            .as_str()
+            .ok_or_else(|| "登录数据缺少 lp".to_string())?;
+        let ua = self.ua();
+        let headers = vec![
+            ("User-Agent".to_string(), ua),
+            ("Accept-Encoding".to_string(), "gzip".to_string()),
+            (
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+            ("Connection".to_string(), "keep-alive".to_string()),
+        ];
+
+        let resp = self.http("GET", lp, &headers, None, Duration::from_secs(timeout))?;
+        let lp_data = parse_service(&resp.body)?;
+        if lp_data["code"].as_i64().unwrap_or(0) != 0 {
+            return Err(format!(
+                "登录失败: {}",
+                lp_data["desc"].as_str().unwrap_or("未知错误")
+            ));
+        }
+
+        for key in [
+            "psecurity",
+            "nonce",
+            "ssecurity",
+            "passToken",
+            "userId",
+            "cUserId",
+        ] {
+            let value = lp_data
+                .get(key)
+                .cloned()
+                .ok_or_else(|| format!("登录响应缺少 {key}"))?;
+            self.auth.set(key, value);
+        }
+
+        let callback = lp_data["location"]
+            .as_str()
+            .ok_or_else(|| "登录响应缺少 location".to_string())?
+            .to_string();
+        self.http_get_follow(&callback, &headers, Duration::from_secs(30))?;
+
+        let expire = chrono::Utc::now().timestamp_millis() + 30 * 24 * 3600 * 1000;
+        self.auth.set("expireTime", json!(expire));
+        self.auth.save()?;
+        self.available_cache = Some((true, Instant::now()));
+        Ok(())
+    }
+
+    pub fn login_begin(&mut self) -> Result<Value, String> {
+        if self.available() {
+            return Ok(json!({ "refreshed": true, "message": "凭证仍然有效" }));
+        }
+        let data = self.get_qr_login_data()?;
+        if data["refreshed"].as_bool() == Some(true) {
+            return Ok(json!({ "refreshed": true }));
+        }
+        self.pending_login = Some(data.clone());
+        Ok(json!({
+            "refreshed": false,
+            "qr_url": data["qr"],
+            "login_url": data["loginUrl"],
+            "message": "请用米家 APP 扫描二维码"
+        }))
+    }
+
+    pub fn login_poll(&mut self, timeout: u64) -> Result<Value, String> {
+        let data = self
+            .pending_login
+            .clone()
+            .ok_or_else(|| "没有进行中的登录，请先调用 login_begin".to_string())?;
+        self.complete_qr_login(&data, timeout)?;
+        self.pending_login = None;
+        Ok(json!({ "ok": true }))
+    }
+
+    pub fn login(&mut self) -> Result<Value, String> {
+        let started = self.login_begin()?;
+        if started["refreshed"].as_bool() == Some(true) {
+            return Ok(started);
+        }
+        self.login_poll(120)?;
+        Ok(json!({ "ok": true }))
+    }
+
+    // ------------------------------------------------------------ api
+
+    pub fn request(
+        &mut self,
+        uri: &str,
+        data: Value,
+        refresh_token: bool,
+    ) -> Result<Value, String> {
+        if refresh_token {
+            self.refresh_if_needed()?;
+        }
+
+        let ssecurity = self
+            .auth
+            .str("ssecurity")
+            .ok_or_else(|| "缺少 ssecurity，请先登录".to_string())?
+            .to_string();
+        let body_json = serde_json::to_string(&data).map_err(|e| e.to_string())?;
+        let nonce = crypto::gen_nonce();
+        let signed = crypto::signed_nonce(&ssecurity, &nonce)?;
+        let params = vec![("data".to_string(), body_json)];
+        let encoded =
+            crypto::enc_params(uri, "POST", &signed, &nonce, params, &ssecurity)?;
+        let body = crypto::form_encode(&encoded);
+
+        let ua = self.ua();
+        let cookie = self.cookie_api();
+        let headers = vec![
+            ("User-Agent".to_string(), ua),
+            ("accept-encoding".to_string(), "identity".to_string()),
+            (
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+            ("miot-accept-encoding".to_string(), "GZIP".to_string()),
+            ("miot-encrypt-algorithm".to_string(), "ENCRYPT-RC4".to_string()),
+            (
+                "x-xiaomi-protocal-flag-cli".to_string(),
+                "PROTOCAL-HTTP2".to_string(),
+            ),
+            ("Cookie".to_string(), cookie),
+        ];
+
+        let url = format!("{}{}", self.base_url, uri);
+        let resp = self.http(
+            "POST",
+            &url,
+            &headers,
+            Some(&body),
+            Duration::from_secs(30),
+        )?;
+        if resp.status != 200 {
+            return Err(format!(
+                "HTTP {}: {}",
+                resp.status,
+                truncate(&resp.body, 200)
+            ));
+        }
+
+        let payload = self.parse_payload(&resp.body, &nonce)?;
+        let code = payload["code"].as_i64().unwrap_or(0);
+        if code != 0 {
+            let message = payload["message"]
+                .as_str()
+                .or_else(|| payload["desc"].as_str())
+                .unwrap_or("未知错误");
+            return Err(format!("code: {code}, message: {message}"));
+        }
+        payload
+            .get("result")
+            .cloned()
+            .ok_or_else(|| "响应缺少 result".to_string())
+    }
+
+    pub fn homes(&mut self) -> Result<Value, String> {
+        let result = self.request(
+            "/v2/homeroom/gethome_merged",
+            json!({
+                "fg": true,
+                "fetch_share": true,
+                "fetch_share_dev": true,
+                "fetch_cariot": true,
+                "limit": 300,
+                "app_ver": 7,
+                "plat_form": 0
+            }),
+            true,
+        )?;
+        Ok(result.get("homelist").cloned().unwrap_or_else(|| json!([])))
+    }
+
+    fn home_owner(&mut self, home_id: &str) -> Result<i64, String> {
+        let homes = self.homes()?;
+        for home in homes.as_array().cloned().unwrap_or_default() {
+            if value_to_string(&home["id"]) == home_id {
+                return home["uid"]
+                    .as_i64()
+                    .ok_or_else(|| format!("家庭 {home_id} 缺少 uid"));
+            }
+        }
+        Err(format!("未找到 home_id={home_id} 的家庭"))
+    }
+
+    fn devices_in_home(&mut self, home_id: &str) -> Result<Vec<Value>, String> {
+        let owner = self.home_owner(home_id)?;
+        let home_id_num: i64 = home_id
+            .parse()
+            .map_err(|_| format!("非法 home_id: {home_id}"))?;
+
+        let mut devices = Vec::new();
+        let mut start_did = String::new();
+        loop {
+            let result = self.request(
+                "/home/home_device_list",
+                json!({
+                    "home_owner": owner,
+                    "home_id": home_id_num,
+                    "limit": 200,
+                    "start_did": start_did,
+                    "get_split_device": true,
+                    "support_smart_home": true,
+                    "get_cariot_device": true,
+                    "get_third_device": true
+                }),
+                true,
+            )?;
+
+            let infos = result["device_info"].as_array().cloned().unwrap_or_default();
+            if infos.is_empty() {
+                break;
+            }
+            for mut device in infos {
+                if let Some(obj) = device.as_object_mut() {
+                    obj.insert("home_id".to_string(), json!(home_id));
+                }
+                devices.push(device);
+            }
+
+            start_did = result["max_did"].as_str().unwrap_or("").to_string();
+            let has_more = result["has_more"].as_bool().unwrap_or(false);
+            if !has_more || start_did.is_empty() {
+                break;
+            }
+        }
+        Ok(devices)
+    }
+
+    pub fn devices(&mut self) -> Result<Vec<Value>, String> {
+        let homes = self.homes()?;
+        let mut devices = Vec::new();
+        for home in homes.as_array().cloned().unwrap_or_default() {
+            let home_id = value_to_string(&home["id"]);
+            devices.extend(self.devices_in_home(&home_id)?);
+        }
+        Ok(devices)
+    }
+
+    pub fn shared_devices(&mut self) -> Result<Vec<Value>, String> {
+        let result = self.request(
+            "/v2/home/device_list_page",
+            json!({
+                "ssid": "<unknown ssid>",
+                "bssid": "02:00:00:00:00:00",
+                "getVirtualModel": true,
+                "getHuamiDevices": 1,
+                "get_split_device": true,
+                "support_smart_home": true,
+                "get_cariot_device": true,
+                "get_third_device": true,
+                "get_phone_device": true,
+                "get_miwear_device": true
+            }),
+            true,
+        )?;
+
+        let list = result["list"].as_array().cloned().unwrap_or_default();
+        Ok(list
+            .into_iter()
+            .filter(|device| device["owner"].as_bool().unwrap_or(false))
+            .map(|mut device| {
+                if let Some(obj) = device.as_object_mut() {
+                    obj.insert("home_id".to_string(), json!("shared"));
+                }
+                device
+            })
+            .collect())
+    }
+
+    pub fn all_devices(&mut self) -> Result<Vec<Value>, String> {
+        let mut devices = self.devices()?;
+        devices.extend(self.shared_devices()?);
+        Ok(devices)
+    }
+
+    pub fn scenes(&mut self) -> Result<Value, String> {
+        let homes = self.homes()?;
+        let mut scenes = Vec::new();
+        for home in homes.as_array().cloned().unwrap_or_default() {
+            let home_id = value_to_string(&home["id"]);
+            let owner = self.home_owner(&home_id)?;
+            let result = self.request(
+                "/appgateway/miot/appsceneservice/AppSceneService/GetSimpleSceneList",
+                json!({
+                    "app_version": 12,
+                    "get_type": 2,
+                    "home_id": home_id,
+                    "owner_uid": owner
+                }),
+                true,
+            )?;
+            if let Some(list) = result.get("manual_scene_info_list").and_then(|v| v.as_array()) {
+                for scene in list {
+                    let mut scene = scene.clone();
+                    if let Some(obj) = scene.as_object_mut() {
+                        obj.insert("home_id".to_string(), json!(home_id));
+                    }
+                    scenes.push(scene);
+                }
+            }
+        }
+        Ok(Value::Array(scenes))
+    }
+
+    pub fn run_scene(&mut self, scene_key: &str) -> Result<Value, String> {
+        let scenes = self.scenes()?;
+        let list = scenes.as_array().cloned().unwrap_or_default();
+
+        let target = list
+            .iter()
+            .find(|scene| scene["scene_id"].as_str() == Some(scene_key))
+            .cloned()
+            .or_else(|| {
+                let matches: Vec<_> = list
+                    .iter()
+                    .filter(|scene| scene["name"].as_str() == Some(scene_key))
+                    .cloned()
+                    .collect();
+                if matches.len() == 1 {
+                    Some(matches[0].clone())
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| format!("未找到场景: {scene_key}"))?;
+
+        let scene_id = target["scene_id"]
+            .as_str()
+            .ok_or_else(|| "场景缺少 scene_id".to_string())?
+            .to_string();
+        let home_id = target["home_id"]
+            .as_str()
+            .ok_or_else(|| "场景缺少 home_id".to_string())?
+            .to_string();
+        let owner = self.home_owner(&home_id)?;
+
+        self.request(
+            "/appgateway/miot/appsceneservice/AppSceneService/NewRunScene",
+            json!({
+                "scene_id": scene_id,
+                "scene_type": 2,
+                "phone_id": "null",
+                "home_id": home_id,
+                "owner_uid": owner
+            }),
+            true,
+        )
+    }
+
+    pub fn get_props(&mut self, params: Value) -> Result<Value, String> {
+        self.request(
+            "/miotspec/prop/get",
+            json!({ "params": params, "datasource": 1 }),
+            true,
+        )
+    }
+
+    pub fn set_props(&mut self, params: Value) -> Result<Value, String> {
+        self.request("/miotspec/prop/set", json!({ "params": params }), true)
+    }
+
+    pub fn action(&mut self, params: Value) -> Result<Value, String> {
+        self.request("/miotspec/action", json!({ "params": params }), true)
+    }
+
+    pub fn get_spec(&mut self, spec_type: &str) -> Result<Value, String> {
+        if spec_type.trim().is_empty() {
+            return Err("spec_type 为空".to_string());
+        }
+        if let Some(cached) = self.spec_cache.get(spec_type) {
+            return Ok(cached.clone());
+        }
+
+        let url = format!(
+            "https://miot-spec.org/miot-spec-v2/instance?type={}",
+            crypto::quote_plus(spec_type)
+        );
+        let headers = vec![(
+            "User-Agent".to_string(),
+            format!("mijiaAPI/{}", crate::VERSION),
+        )];
+        let resp = self.http("GET", &url, &headers, None, Duration::from_secs(30))?;
+        if resp.status != 200 {
+            return Err(format!("获取设备规格失败: HTTP {}", resp.status));
+        }
+        let content: Value =
+            serde_json::from_str(&resp.body).map_err(|e| format!("规格 JSON 解析失败: {e}"))?;
+        if content.get("services").is_none() {
+            return Err("规格数据缺少 services".to_string());
+        }
+
+        let parsed = spec::parse(spec_type, &content);
+        self.spec_cache
+            .insert(spec_type.to_string(), parsed.clone());
+        Ok(parsed)
+    }
+}
+
+
+fn detect_locale() -> String {
+    for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        if let Ok(value) = std::env::var(key) {
+            if value.is_empty() || value == "C" || value == "POSIX" {
+                continue;
+            }
+            let base = value
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .split('@')
+                .next()
+                .unwrap_or("")
+                .replace('-', "_");
+            if base.contains('_') {
+                return base;
+            }
+        }
+    }
+    "zh_CN".to_string()
+}
+
+
+fn timezone_string() -> String {
+    let offset = chrono::Local::now().offset().local_minus_utc();
+    let sign = if offset < 0 { '-' } else { '+' };
+    let abs = offset.abs();
+    format!("GMT{}{:02}:{:02}", sign, abs / 3600, (abs % 3600) / 60)
+}
+
+
+fn dst_info() -> (i32, i64) {
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        let is_daylight = if tm.tm_isdst > 0 { 1 } else { 0 };
+        (is_daylight, tm.tm_isdst as i64 * 3600 * 1000)
+    }
+}
+
+
+fn origin(url: &str) -> String {
+    if let Some(pos) = url.find("://") {
+        let rest = &url[pos + 3..];
+        let host = rest.split('/').next().unwrap_or("");
+        return format!("{}://{}", &url[..pos], host);
+    }
+    String::new()
+}
+
+
+fn parse_service(body: &str) -> Result<Value, String> {
+    let text = body.trim().trim_start_matches("&&&START&&&");
+    serde_json::from_str(text).map_err(|e| format!("登录响应解析失败: {e}: {}", truncate(body, 200)))
+}
+
+
+fn parse_query(url: &str) -> Value {
+    let query = url.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let mut map = Map::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        map.insert(
+            crypto::percent_decode(k),
+            Value::String(crypto::percent_decode(v)),
+        );
+    }
+    Value::Object(map)
+}
+
+
+pub fn value_to_string(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    text.chars().take(max).collect::<String>() + "..."
+}

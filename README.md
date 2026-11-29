@@ -1,0 +1,204 @@
+# mijia-core —— 米家协议 Rust 核心 + 多语言绑定
+
+把米家（米家 API / miot-spec）协议**实现一次**，编译成动态库，通过稳定的 **C ABI（JSON in / JSON out）**
+被 Python / Node / C / 任何支持 FFI 的语言调用。
+
+> **上游对应版本**：[`Do1e/mijia-api`](https://github.com/Do1e/mijia-api) @
+> `2cc61f2e4ae21d9e3736e450c968bbe53c87ebd1`（`5.0.0`）。
+> 方法级映射与差异说明见 [`UPSTREAM.md`](UPSTREAM.md)，运行时可用 `build_info` 查询。
+
+```
+┌─────────────┐   ┌─────────────┐   ┌─────────────┐
+│   Python    │   │    Node     │   │      C      │
+│  (ctypes)   │   │   (koffi)   │   │  (dlopen)   │
+└──────┬──────┘   └──────┬──────┘   └──────┬──────┘
+       └─────────────────┼─────────────────┘
+                    C ABI (JSON)
+                ┌────────┴────────┐
+                │  libmijia.dylib │  ← Rust core
+                │  / .so / .dll   │
+                └────────┬────────┘
+                         │ HTTPS (rustls)
+                  ┌──────┴──────┐
+                  │ 小米云 API   │
+                  └─────────────┘
+```
+
+## 目录
+
+| 路径 | 说明 |
+| --- | --- |
+| `src/crypto.rs` | RC4、SHA1/SHA256 签名、nonce、表单编码；含金标准向量测试 |
+| `src/auth.rs` | `auth.json` 读写、UA / deviceId / pass_o 生成 |
+| `src/client.rs` | HTTP、登录（二维码 / Token 刷新）、设备 / 家庭 / 场景、属性与动作 |
+| `src/spec.rs` | miot-spec.org 规格解析、重名去重 |
+| `src/device.rs` | 设备定位、属性读写、动作调用、类型强制与范围校验 |
+| `src/lib.rs` | C ABI 与 JSON 方法分发 |
+| `include/mijia.h` | C 头文件 |
+| `bindings/python/` | ctypes 绑定 + CLI |
+| `bindings/node/` | koffi FFI demo |
+| `bindings/c/` | 原生 C 消费者 |
+| `tools/fix_macho_align.py` | macOS 27 字符串池对齐修补 |
+| `tools/build.sh` | 构建 + 修补 + 自检一条龙 |
+| `UPSTREAM.md` | 上游 commit、方法映射、未移植清单 |
+
+## C ABI
+
+```c
+uint32_t mijia_abi_version(void);
+
+MijiaCtx *mijia_new(const char *auth_path, char **err_out);
+void      mijia_free(MijiaCtx *ctx);
+
+char *mijia_call(MijiaCtx *ctx, const char *method,
+                 const char *params_json, char **err_out);
+void  mijia_free_string(char *text);
+```
+
+- 所有数据用 JSON 传递，错误通过 `err_out` 返回（`NULL` 表示成功）。
+- 返回的字符串必须用 `mijia_free_string` 释放；`err_out` 同理。
+- 上下文内部用 `Mutex` 保护，跨线程调用是安全的（串行执行）。
+- `auth_path` 可以是文件，也可以是目录（自动拼 `auth.json`）。
+
+### 方法
+
+| method | params | 返回 |
+| --- | --- | --- |
+| `ping` | `{}` | `{ok, abi, version, upstream_commit}` |
+| `build_info` | `{}` | `{version, abi, upstream_repo, upstream_commit, upstream_version}` |
+| `login_begin` | `{}` | `{refreshed}` 或 `{qr_url, login_url}` |
+| `login_poll` | `{timeout?}` | `{ok}` |
+| `login` | `{}` | 阻塞式登录（`login_begin` + `login_poll`） |
+| `available` | `{}` | `{available}` |
+| `list_homes` | `{}` | 家庭 / 房间数组 |
+| `list_devices` | `{}` | 设备数组（含 `home` / `room`） |
+| `list_scenes` | `{}` | 场景数组 |
+| `run_scene` | `{scene}` | 执行结果（scene_id 或唯一名称） |
+| `device_info` | `{device}` | 型号 + 属性 / 动作规格 |
+| `get_prop` | `{device, prop}` | `{value}` |
+| `set_prop` | `{device, prop, value}` | `{code, accepted}` |
+| `run_action` | `{device, action, params?}` | `{code, accepted}` |
+| `spec` | `{spec_type}` | 解析后的规格 |
+
+`device` 可以是 `did`，也可以是唯一的设备名；重名时会报错并列出候选 `did`。
+
+## 构建
+
+```bash
+cd mijia-api-rust
+./tools/build.sh            # release 构建 + macOS 修补 + dlopen 自检
+cargo test --release        # 金标准向量（与 Python 逐字节一致）
+```
+
+`tools/build.sh` 做的事：
+
+1. `cargo build --release`
+2. macOS：`codesign --remove-signature`
+3. `tools/fix_macho_align.py`：把字符串池前插 4 字节对齐
+4. `codesign -f -s -`：重新 ad-hoc 签名
+5. 用 `ctypes` 实际 `dlopen` 一次，确认 ABI 可加载
+
+### macOS 27 的坑（重要）
+
+新版 `ld64`（`ld-27106`）生成 `LC_SYMTAB.stroff` 时只保证 **4 字节对齐**，而 macOS 27 的 dyld
+会直接拒绝加载：
+
+```
+mis-aligned LINKEDIT string pool, fileOffset=0x00265F2C
+```
+
+试过无效的方案：`-no_fixup_chains`、`strip=symbols`、`-ld_classic`、`-no_function_starts`、
+`-dead_strip`（`stroff % 8` 仍然是 4）。
+
+有效方案：在字符串池前插入 4 字节零填充，并把所有 `>= stroff` 的偏移整体 +4：
+
+- `LC_SYMTAB.stroff`
+- `__LINKEDIT` 的 `filesize` / `vmsize`
+- `LC_CODE_SIGNATURE` / `LC_FUNCTION_STARTS` / `LC_DYLD_*` 等 `dataoff`
+- `LC_DYSYMTAB` 的各表偏移
+
+然后重新签名。符号的 `n_strx` 是相对字符串池的偏移，整体平移不会破坏引用。
+
+## 运行
+
+凭证解析顺序（三种绑定一致）：`MIJIA_AUTH` 环境变量 → 当前目录 `auth.json` →
+`~/.config/mijia-api/auth.json`。也可以显式传 `--auth <path>` / `mijia_new(path)`。
+
+```bash
+export MIJIA_AUTH=/path/to/auth.json   # 指向已有的米家凭证
+```
+
+### Python
+
+```bash
+cd bindings/python
+python3 cli.py login                  # 首次：打印二维码链接，手机米家 APP 扫码
+python3 cli.py list
+python3 cli.py get 温湿度计 temperature
+python3 cli.py set 客厅灯 on false
+python3 cli.py info 客厅灯
+python3 cli.py scenes
+python3 cli.py raw build_info         # 查看 ABI / 上游 commit
+```
+
+作为库使用：
+
+```python
+from mijia import Mijia
+
+with Mijia() as m:                    # 走 MIJIA_AUTH / 默认路径
+    devices = m.call("list_devices")
+    print(m.call("get_prop", device="温湿度计", prop="temperature"))
+```
+
+### Node
+
+```bash
+cd bindings/node
+npm i
+node demo.js
+```
+
+### C
+
+```bash
+clang -O2 -I include bindings/c/demo.c -L target/release -lmijia -o /tmp/mijia_demo
+DYLD_LIBRARY_PATH=target/release /tmp/mijia_demo "$MIJIA_AUTH" ping '{}'
+```
+
+## 已验证（真实账号）
+
+| 项目 | 结果 |
+| --- | --- |
+| 金标准向量 | Rust 与 Python 逐字节一致 |
+| 设备列表 | 13 台，含家庭 / 房间归属 |
+| 读属性 | 温湿度计 `temperature=26.2`、`relative_humidity=32.1` |
+| 写属性 | 客厅灯 `on` false → true，回读一致（`code=1` 网关已接收） |
+| C ABI | Python / Node / C 三种消费者均调用成功 |
+
+## 跨平台编译
+
+核心只依赖 `ureq`(rustls) / `serde_json` / `ring` 等纯 Rust 库，交叉编译不需要系统 OpenSSL。
+
+| 目标 | target triple | 备注 |
+| --- | --- | --- |
+| macOS arm64 | `aarch64-apple-darwin` | 原生 |
+| macOS x86_64 | `x86_64-apple-darwin` | `rustup target add` |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | 建议 `cross` 或 zig |
+| Linux arm64 | `aarch64-unknown-linux-gnu` | 同上 |
+| Windows x64 | `x86_64-pc-windows-msvc` | 产出 `mijia.dll` |
+| Android arm64 | `aarch64-linux-android` | 需 NDK，后续可接 JNI |
+| iOS arm64 | `aarch64-apple-ios` | 需静态库 + Xcode 工程 |
+
+```bash
+rustup target add x86_64-apple-darwin
+cargo build --release --target x86_64-apple-darwin
+```
+
+## 已知限制
+
+- 首次登录必须人工扫码（米家没有开放密码登录）。
+- 米家插座 `chuangmi.plug.212a01` 的统计接口返回 `code: -8`，属于设备侧限制，与实现无关。
+- 属性写入返回 `code=1` 表示「网关已接收指令」，最终状态以回读为准。
+- 每次设备操作默认 sleep 0.5s（对齐上游 `mijiaDevice`），可用 `MIJIA_SLEEP` 调整。
+- 上游 `Do1e/mijia-api` 为 GPL-3.0；本目录是独立 POC，未修改上游代码，发布前需评估许可证影响。
