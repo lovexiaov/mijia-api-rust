@@ -16,3 +16,6 @@ auth.json
 
 # 本地构建镜像配置（不要提交）
 .cargo/config.toml
+
+# 打包产物
+/dist/

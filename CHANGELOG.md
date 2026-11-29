@@ -10,6 +10,9 @@
 - `list_consumables`：耗材列表，对应上游 `get_consumable_items`。
 - `statistics`：设备统计，对应上游 `get_statistics`，支持单条与批量查询。
 - Python CLI 新增 `consumables` 与 `stats` 子命令；`stats` 的 `key` 可直接传属性名。
+- `tools/package.sh`：一条命令打包 macOS（universal）、iOS（XCFramework）、
+  Android（4 ABI）、Linux（x86_64/aarch64）、Windows（x86_64）。
+- `.github/workflows/release.yml`：打 tag 后在各原生 runner 构建并发布产物。
 
 ### Fixed
 

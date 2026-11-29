@@ -228,6 +228,41 @@ rustup target add x86_64-apple-darwin
 cargo build --release --target x86_64-apple-darwin
 ```
 
+## 打包
+
+一条命令构建各平台产物：
+
+```bash
+./tools/package.sh                      # 当前环境可构建的所有平台
+./tools/package.sh --targets macos,ios  # 只打包指定平台
+TARGETS=android ./tools/package.sh      # 也可以用环境变量
+```
+
+产物在 `dist/`，每个平台一个 `tar.gz`，内含 `lib/`、`include/mijia.h`、`VERSION`：
+
+| 包 | 内容 | 所需工具链 |
+| --- | --- | --- |
+| `mijia-core-<v>-macos-universal.tar.gz` | `libmijia.dylib`（arm64 + x86_64）、`libmijia.a` | macOS + Xcode |
+| `mijia-core-<v>-ios.tar.gz` | `MijiaCore.xcframework`（device + simulator） | macOS + Xcode |
+| `mijia-core-<v>-android.tar.gz` | `jniLibs/{arm64-v8a,armeabi-v7a,x86,x86_64}/libmijia.so` | Android NDK |
+| `mijia-core-<v>-linux.tar.gz` | `lib/{x86_64,aarch64}/libmijia.{so,a}`（glibc 2.17） | Linux 主机，或 `cargo-zigbuild` + `zig` |
+| `mijia-core-<v>-windows-x86_64-<abi>.tar.gz` | `mijia.dll` + 导入库 + `mijia.lib`，`<abi>` 为 `msvc` 或 `gnu` | Windows 主机 / `cargo-xwin`（MSVC）、`mingw-w64`（GNU） |
+
+- 同时生成 `dist/SHA256SUMS`。
+- 缺工具链的平台会**明确 skip 并打印原因**，不会产出半成品。
+- Windows 分两种 ABI：CI 的 Windows runner 产出 `msvc`；本地用 mingw-w64 产出 `gnu`。
+  DLL 都可被 Python `ctypes` / Node `koffi` 直接加载；MSVC 的 C/C++ 工程建议用 `msvc` 包。
+- macOS 的 dylib 会先做逐架构对齐修补再 `lipo`，合并后重新签名。
+
+发布时打 tag 即可：
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+`.github/workflows/release.yml` 会在 macOS / Linux / Windows 原生 runner 上分别构建，
+并把全部产物附加到对应的 GitHub Release。
+
 ## 已验证（真实账号）
 
 | 项目 | 结果 |
@@ -239,6 +274,7 @@ cargo build --release --target x86_64-apple-darwin
 | 耗材列表 | 温湿度计剩余电量 50 |
 | 统计接口 | 米家插座 `prop.5.1` 日/周/月统计返回真实数据（该型号不支持 `stat_hour_v3`） |
 | C ABI | Python / Node / C 三种消费者均调用成功 |
+| 打包 | macOS universal `dlopen` 通过；iOS XCFramework 含 5 个符号；Android 4 个 ABI；Linux x86_64/aarch64 依赖 glibc 2.17 |
 
 ## 已知限制
 
