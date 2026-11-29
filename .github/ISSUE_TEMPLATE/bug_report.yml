@@ -1,0 +1,60 @@
+name: Bug 报告
+description: 报告可复现的问题
+title: "bug: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先搜索已有 issue。
+        **不要粘贴真实的 `auth.json`、`serviceToken`、`passToken`、`ssecurity` 或设备 `did`。**
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象
+      description: 发生了什么？期望是什么？
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 最小可复现命令或代码
+      placeholder: |
+        cd bindings/python
+        python3 cli.py get 温湿度计 temperature
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 实际输出
+      description: 请先脱敏
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: binding
+    attributes:
+      label: 使用的绑定
+      options:
+        - Python (ctypes)
+        - Node (koffi)
+        - C
+        - Rust 直接调用
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 系统 / 架构
+      placeholder: macOS 27.2 arm64 / Ubuntu 24.04 x86_64 / Windows 11
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本或 commit
+      description: `python3 cli.py raw build_info` 的输出，或 `git rev-parse --short HEAD`
+    validations:
+      required: true

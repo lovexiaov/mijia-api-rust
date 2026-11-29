@@ -8,13 +8,11 @@ use crate::auth::Auth;
 use crate::crypto;
 use crate::spec;
 
-
 pub struct HttpResp {
     pub status: u16,
     pub body: String,
     pub location: Option<String>,
 }
-
 
 pub struct Client {
     pub auth: Auth,
@@ -53,11 +51,7 @@ impl Client {
     }
 
     fn country(&self) -> String {
-        self.locale
-            .split('_')
-            .nth(1)
-            .unwrap_or("CN")
-            .to_string()
+        self.locale.split('_').nth(1).unwrap_or("CN").to_string()
     }
 
     fn ua(&mut self) -> String {
@@ -331,7 +325,10 @@ impl Client {
         }
         let data = parse_service(&resp.body)?;
         if data["code"].as_i64().unwrap_or(0) != 0 {
-            return Err(format!("获取二维码失败: {}", data["desc"].as_str().unwrap_or("未知错误")));
+            return Err(format!(
+                "获取二维码失败: {}",
+                data["desc"].as_str().unwrap_or("未知错误")
+            ));
         }
         Ok(data)
     }
@@ -445,8 +442,7 @@ impl Client {
         let nonce = crypto::gen_nonce();
         let signed = crypto::signed_nonce(&ssecurity, &nonce)?;
         let params = vec![("data".to_string(), body_json)];
-        let encoded =
-            crypto::enc_params(uri, "POST", &signed, &nonce, params, &ssecurity)?;
+        let encoded = crypto::enc_params(uri, "POST", &signed, &nonce, params, &ssecurity)?;
         let body = crypto::form_encode(&encoded);
 
         let ua = self.ua();
@@ -459,7 +455,10 @@ impl Client {
                 "application/x-www-form-urlencoded".to_string(),
             ),
             ("miot-accept-encoding".to_string(), "GZIP".to_string()),
-            ("miot-encrypt-algorithm".to_string(), "ENCRYPT-RC4".to_string()),
+            (
+                "miot-encrypt-algorithm".to_string(),
+                "ENCRYPT-RC4".to_string(),
+            ),
             (
                 "x-xiaomi-protocal-flag-cli".to_string(),
                 "PROTOCAL-HTTP2".to_string(),
@@ -468,13 +467,7 @@ impl Client {
         ];
 
         let url = format!("{}{}", self.base_url, uri);
-        let resp = self.http(
-            "POST",
-            &url,
-            &headers,
-            Some(&body),
-            Duration::from_secs(30),
-        )?;
+        let resp = self.http("POST", &url, &headers, Some(&body), Duration::from_secs(30))?;
         if resp.status != 200 {
             return Err(format!(
                 "HTTP {}: {}",
@@ -551,7 +544,10 @@ impl Client {
                 true,
             )?;
 
-            let infos = result["device_info"].as_array().cloned().unwrap_or_default();
+            let infos = result["device_info"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
             if infos.is_empty() {
                 break;
             }
@@ -634,7 +630,10 @@ impl Client {
                 }),
                 true,
             )?;
-            if let Some(list) = result.get("manual_scene_info_list").and_then(|v| v.as_array()) {
+            if let Some(list) = result
+                .get("manual_scene_info_list")
+                .and_then(|v| v.as_array())
+            {
                 for scene in list {
                     let mut scene = scene.clone();
                     if let Some(obj) = scene.as_object_mut() {
@@ -741,7 +740,6 @@ impl Client {
     }
 }
 
-
 fn detect_locale() -> String {
     for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
         if let Ok(value) = std::env::var(key) {
@@ -764,7 +762,6 @@ fn detect_locale() -> String {
     "zh_CN".to_string()
 }
 
-
 fn timezone_string() -> String {
     let offset = chrono::Local::now().offset().local_minus_utc();
     let sign = if offset < 0 { '-' } else { '+' };
@@ -772,7 +769,7 @@ fn timezone_string() -> String {
     format!("GMT{}{:02}:{:02}", sign, abs / 3600, (abs % 3600) / 60)
 }
 
-
+#[cfg(unix)]
 fn dst_info() -> (i32, i64) {
     unsafe {
         let now = libc::time(std::ptr::null_mut());
@@ -783,6 +780,12 @@ fn dst_info() -> (i32, i64) {
     }
 }
 
+/// Windows has no `localtime_r`; the cookie is informational only, so report
+/// "no DST". `timezone` still comes from the system via chrono.
+#[cfg(not(unix))]
+fn dst_info() -> (i32, i64) {
+    (0, 0)
+}
 
 fn origin(url: &str) -> String {
     if let Some(pos) = url.find("://") {
@@ -793,12 +796,11 @@ fn origin(url: &str) -> String {
     String::new()
 }
 
-
 fn parse_service(body: &str) -> Result<Value, String> {
     let text = body.trim().trim_start_matches("&&&START&&&");
-    serde_json::from_str(text).map_err(|e| format!("登录响应解析失败: {e}: {}", truncate(body, 200)))
+    serde_json::from_str(text)
+        .map_err(|e| format!("登录响应解析失败: {e}: {}", truncate(body, 200)))
 }
-
 
 fn parse_query(url: &str) -> Value {
     let query = url.split_once('?').map(|(_, q)| q).unwrap_or("");
@@ -816,7 +818,6 @@ fn parse_query(url: &str) -> Value {
     Value::Object(map)
 }
 
-
 pub fn value_to_string(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -824,7 +825,6 @@ pub fn value_to_string(value: &Value) -> String {
         other => other.to_string(),
     }
 }
-
 
 fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {

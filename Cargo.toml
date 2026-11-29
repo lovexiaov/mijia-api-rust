@@ -2,7 +2,13 @@
 name = "mijia-core"
 version = "0.1.0"
 edition = "2021"
-description = "mijia-api protocol core with a stable C ABI"
+description = "Xiaomi/Mijia smart-home protocol core with a stable C ABI"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/lovexiaov/mijia-api-rust"
+homepage = "https://github.com/lovexiaov/mijia-api-rust"
+readme = "README.md"
+keywords = ["xiaomi", "mijia", "smart-home", "miot", "ffi"]
+categories = ["api-bindings", "ffi"]
 
 [lib]
 name = "mijia"
@@ -17,5 +23,12 @@ flate2 = "1"
 rand = "0.8"
 chrono = "0.4"
 iana-time-zone = "0.1"
-libc = "0.2"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "debuginfo"

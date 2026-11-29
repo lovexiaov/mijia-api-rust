@@ -12,7 +12,6 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-
 pub const VERSION: &str = "0.1.0";
 /// 上游实现对应的 commit，详见 UPSTREAM.md。
 pub const UPSTREAM_REPO: &str = "https://github.com/Do1e/mijia-api";
@@ -24,15 +23,19 @@ pub struct MijiaCtx {
     client: Mutex<client::Client>,
 }
 
-
 #[no_mangle]
 pub extern "C" fn mijia_abi_version() -> u32 {
     ABI_VERSION
 }
 
-
+/// Create a context.
+///
+/// # Safety
+///
+/// `auth_path` must be null or a valid NUL-terminated string. `err_out` must be
+/// null or point to writable storage for a single pointer.
 #[no_mangle]
-pub extern "C" fn mijia_new(
+pub unsafe extern "C" fn mijia_new(
     auth_path: *const c_char,
     err_out: *mut *mut c_char,
 ) -> *mut MijiaCtx {
@@ -40,7 +43,9 @@ pub extern "C" fn mijia_new(
         let path = if auth_path.is_null() {
             default_auth_path()
         } else {
-            let raw = unsafe { CStr::from_ptr(auth_path) }.to_string_lossy().to_string();
+            let raw = unsafe { CStr::from_ptr(auth_path) }
+                .to_string_lossy()
+                .to_string();
             if raw.trim().is_empty() {
                 default_auth_path()
             } else {
@@ -61,9 +66,14 @@ pub extern "C" fn mijia_new(
     }
 }
 
-
+/// Destroy a context returned by [`mijia_new`].
+///
+/// # Safety
+///
+/// `ctx` must be null or a pointer previously returned by [`mijia_new`] that
+/// has not already been freed.
 #[no_mangle]
-pub extern "C" fn mijia_free(ctx: *mut MijiaCtx) {
+pub unsafe extern "C" fn mijia_free(ctx: *mut MijiaCtx) {
     if ctx.is_null() {
         return;
     }
@@ -72,9 +82,16 @@ pub extern "C" fn mijia_free(ctx: *mut MijiaCtx) {
     }
 }
 
-
+/// Invoke a method with JSON params and receive JSON back.
+///
+/// # Safety
+///
+/// `ctx` must be a valid pointer from [`mijia_new`]. `method` and
+/// `params_json` must be null or valid NUL-terminated strings. `err_out` must
+/// be null or point to writable storage for a single pointer. The returned
+/// pointer must be released with [`mijia_free_string`].
 #[no_mangle]
-pub extern "C" fn mijia_call(
+pub unsafe extern "C" fn mijia_call(
     ctx: *mut MijiaCtx,
     method: *const c_char,
     params_json: *const c_char,
@@ -90,7 +107,9 @@ pub extern "C" fn mijia_call(
     }
 
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let method = unsafe { CStr::from_ptr(method) }.to_string_lossy().to_string();
+        let method = unsafe { CStr::from_ptr(method) }
+            .to_string_lossy()
+            .to_string();
         let params = if params_json.is_null() {
             json!({})
         } else {
@@ -124,9 +143,14 @@ pub extern "C" fn mijia_call(
     }
 }
 
-
+/// Release a string returned by this library.
+///
+/// # Safety
+///
+/// `text` must be null or a pointer previously returned by [`mijia_call`] /
+/// [`mijia_new`] error output, not yet freed.
 #[no_mangle]
-pub extern "C" fn mijia_free_string(text: *mut c_char) {
+pub unsafe extern "C" fn mijia_free_string(text: *mut c_char) {
     if text.is_null() {
         return;
     }
@@ -134,7 +158,6 @@ pub extern "C" fn mijia_free_string(text: *mut c_char) {
         drop(CString::from_raw(text));
     }
 }
-
 
 fn dispatch(client: &mut client::Client, method: &str, params: &Value) -> Result<Value, String> {
     match method {
@@ -182,7 +205,6 @@ fn dispatch(client: &mut client::Client, method: &str, params: &Value) -> Result
     }
 }
 
-
 fn list_devices(client: &mut client::Client) -> Result<Value, String> {
     let homes = client.homes()?;
 
@@ -214,7 +236,6 @@ fn list_devices(client: &mut client::Client) -> Result<Value, String> {
     Ok(Value::Array(devices))
 }
 
-
 fn param_str(params: &Value, key: &str) -> Result<String, String> {
     params
         .get(key)
@@ -223,18 +244,15 @@ fn param_str(params: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("缺少参数: {key}"))
 }
 
-
 fn param_u64(params: &Value, key: &str) -> Option<u64> {
     params.get(key).and_then(|v| v.as_u64())
 }
-
 
 fn to_cstring(text: String) -> *mut c_char {
     CString::new(text)
         .unwrap_or_else(|_| CString::new("null").expect("static"))
         .into_raw()
 }
-
 
 unsafe fn set_err(err_out: *mut *mut c_char, message: &str) {
     if err_out.is_null() {
@@ -243,8 +261,9 @@ unsafe fn set_err(err_out: *mut *mut c_char, message: &str) {
     *err_out = to_cstring(message.to_string());
 }
 
-
 fn default_auth_path() -> String {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".to_string());
     format!("{home}/.config/mijia-api/auth.json")
 }

@@ -2,7 +2,6 @@ use serde_json::{json, Value};
 
 use crate::client::Client;
 
-
 pub fn find_device(client: &mut Client, key: &str) -> Result<Value, String> {
     let devices = client.all_devices()?;
 
@@ -30,7 +29,6 @@ pub fn find_device(client: &mut Client, key: &str) -> Result<Value, String> {
     }
 }
 
-
 pub fn device_info(client: &mut Client, key: &str) -> Result<Value, String> {
     let device = find_device(client, key)?;
     let spec_type = device["spec_type"].as_str().unwrap_or("").to_string();
@@ -52,7 +50,6 @@ pub fn device_info(client: &mut Client, key: &str) -> Result<Value, String> {
     }))
 }
 
-
 fn find_prop(info: &Value, name: &str) -> Option<Value> {
     let props = info["properties"].as_array()?;
     if let Some(found) = props.iter().find(|p| p["name"].as_str() == Some(name)) {
@@ -64,7 +61,6 @@ fn find_prop(info: &Value, name: &str) -> Option<Value> {
         .find(|p| p["name"].as_str() == Some(dashed.as_str()))
         .cloned()
 }
-
 
 fn find_action(info: &Value, name: &str) -> Option<Value> {
     let actions = info["actions"].as_array()?;
@@ -78,7 +74,6 @@ fn find_action(info: &Value, name: &str) -> Option<Value> {
         .cloned()
 }
 
-
 fn first_item(value: &Value) -> Value {
     match value {
         Value::Array(items) => items.first().cloned().unwrap_or(Value::Null),
@@ -86,11 +81,9 @@ fn first_item(value: &Value) -> Value {
     }
 }
 
-
 pub fn get_prop(client: &mut Client, key: &str, prop_name: &str) -> Result<Value, String> {
     let info = device_info(client, key)?;
-    let prop = find_prop(&info, prop_name)
-        .ok_or_else(|| format!("不支持的属性: {prop_name}"))?;
+    let prop = find_prop(&info, prop_name).ok_or_else(|| format!("不支持的属性: {prop_name}"))?;
 
     let rw = prop["rw"].as_str().unwrap_or("");
     if !rw.contains('r') {
@@ -117,7 +110,6 @@ pub fn get_prop(client: &mut Client, key: &str, prop_name: &str) -> Result<Value
     Ok(json!({ "value": item["value"].clone() }))
 }
 
-
 pub fn set_prop(
     client: &mut Client,
     key: &str,
@@ -125,8 +117,7 @@ pub fn set_prop(
     value: Value,
 ) -> Result<Value, String> {
     let info = device_info(client, key)?;
-    let prop = find_prop(&info, prop_name)
-        .ok_or_else(|| format!("不支持的属性: {prop_name}"))?;
+    let prop = find_prop(&info, prop_name).ok_or_else(|| format!("不支持的属性: {prop_name}"))?;
 
     let rw = prop["rw"].as_str().unwrap_or("");
     if !rw.contains('w') {
@@ -155,7 +146,6 @@ pub fn set_prop(
     Ok(json!({ "code": code, "accepted": code == 1 }))
 }
 
-
 pub fn run_action(
     client: &mut Client,
     key: &str,
@@ -163,8 +153,8 @@ pub fn run_action(
     params: Option<Value>,
 ) -> Result<Value, String> {
     let info = device_info(client, key)?;
-    let action = find_action(&info, action_name)
-        .ok_or_else(|| format!("不支持的动作: {action_name}"))?;
+    let action =
+        find_action(&info, action_name).ok_or_else(|| format!("不支持的动作: {action_name}"))?;
 
     let mut method = json!({
         "did": info["did"],
@@ -197,7 +187,6 @@ pub fn run_action(
     client.sleep();
     Ok(json!({ "code": code, "accepted": code == 1 }))
 }
-
 
 fn coerce(prop: &Value, value: &Value) -> Result<Value, String> {
     let value_type = prop["type"].as_str().unwrap_or("");
@@ -257,7 +246,6 @@ fn coerce(prop: &Value, value: &Value) -> Result<Value, String> {
 
     Ok(coerced)
 }
-
 
 fn error_message(code: i64) -> &'static str {
     match code {

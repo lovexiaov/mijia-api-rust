@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用问题 / 讨论
+    url: https://github.com/lovexiaov/mijia-api-rust/discussions
+    about: 不确定是不是 bug，或想讨论方案时请用 Discussions
+  - name: 安全漏洞
+    url: https://github.com/lovexiaov/mijia-api-rust/security/advisories/new
+    about: 请勿公开报告安全问题

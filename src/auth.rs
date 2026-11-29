@@ -4,7 +4,6 @@ use serde_json::{Map, Value};
 
 use crate::crypto;
 
-
 pub struct Auth {
     pub path: PathBuf,
     pub data: Map<String, Value>,
@@ -20,7 +19,11 @@ impl Auth {
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
-        Auth { path: p, data, dirty: false }
+        Auth {
+            path: p,
+            data,
+            dirty: false,
+        }
     }
 
     pub fn str(&self, key: &str) -> Option<&str> {

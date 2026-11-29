@@ -1,0 +1,32 @@
+name: 功能建议
+description: 提出新能力或改进
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 现在的限制是什么？影响哪些场景？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 接口形态、ABI 变更、绑定影响等
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 影响范围
+      options:
+        - label: 协议逻辑（crypto / client / device）
+        - label: C ABI（需要同步头文件与绑定）
+        - label: 绑定（Python / Node / C）
+        - label: 构建 / CI

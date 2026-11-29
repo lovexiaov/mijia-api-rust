@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
 
-
 /// Port of mijiaAPI.devices.get_device_info's parsing stage.
 pub fn parse(spec_type: &str, content: &Value) -> Value {
     let mut properties: Vec<Value> = Vec::new();
@@ -42,19 +41,22 @@ pub fn parse(spec_type: &str, content: &Value) -> Value {
                 rw.push('w');
             }
 
-            let value_list = prop.get("value-list").and_then(|v| v.as_array()).map(|list| {
-                list.iter()
-                    .map(|item| {
-                        let mut m = Map::new();
-                        m.insert("value".to_string(), item["value"].clone());
-                        m.insert("description".to_string(), item["description"].clone());
-                        if let Some(comment) = item.get("comment") {
-                            m.insert("desc_zh_cn".to_string(), comment.clone());
-                        }
-                        Value::Object(m)
-                    })
-                    .collect::<Vec<_>>()
-            });
+            let value_list = prop
+                .get("value-list")
+                .and_then(|v| v.as_array())
+                .map(|list| {
+                    list.iter()
+                        .map(|item| {
+                            let mut m = Map::new();
+                            m.insert("value".to_string(), item["value"].clone());
+                            m.insert("description".to_string(), item["description"].clone());
+                            if let Some(comment) = item.get("comment") {
+                                m.insert("desc_zh_cn".to_string(), comment.clone());
+                            }
+                            Value::Object(m)
+                        })
+                        .collect::<Vec<_>>()
+                });
 
             properties.push(json!({
                 "name": short_name(prop["type"].as_str().unwrap_or("")),
@@ -89,20 +91,17 @@ pub fn parse(spec_type: &str, content: &Value) -> Value {
     })
 }
 
-
 fn short_name(urn: &str) -> &str {
     urn.split(':').nth(3).unwrap_or(urn)
 }
-
 
 fn description(node: &Value) -> String {
     let desc = node["description"].as_str().unwrap_or("");
     let comment = node.get("comment").and_then(|v| v.as_str()).unwrap_or("");
     format!("{desc} / {comment}")
-        .trim_end_matches(|c| c == ' ' || c == '/')
+        .trim_end_matches([' ', '/'])
         .to_string()
 }
-
 
 fn dedup(items: &mut [Value], iid_key: &str) {
     let counts = count_names(items);
@@ -127,7 +126,6 @@ fn dedup(items: &mut [Value], iid_key: &str) {
         }
     }
 }
-
 
 fn count_names(items: &[Value]) -> HashMap<String, usize> {
     let mut counts = HashMap::new();

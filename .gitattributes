@@ -1,0 +1,10 @@
+* text=auto eol=lf
+
+*.dylib binary
+*.so    binary
+*.dll   binary
+*.a     binary
+*.png   binary
+*.jpg   binary
+
+Cargo.lock linguist-generated=false

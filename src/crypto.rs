@@ -5,7 +5,6 @@ use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::io::Read;
 
-
 /// RC4 with an explicit keystream state, so we can discard bytes and keep going.
 pub struct Rc4 {
     s: [u8; 256],
@@ -39,11 +38,9 @@ impl Rc4 {
     }
 }
 
-
 pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
     B64.decode(s).map_err(|e| format!("base64 decode: {e}"))
 }
-
 
 pub fn gen_nonce() -> String {
     let mut rng = rand::thread_rng();
@@ -53,12 +50,11 @@ pub fn gen_nonce() -> String {
 
     let mut bytes = rand64.to_be_bytes().to_vec();
     let bits = 64 - part2.leading_zeros() as usize;
-    let n = if part2 == 0 { 0 } else { (bits + 7) / 8 };
+    let n = if part2 == 0 { 0 } else { bits.div_ceil(8) };
     let raw = part2.to_be_bytes();
     bytes.extend_from_slice(&raw[8 - n..]);
     B64.encode(bytes)
 }
-
 
 pub fn signed_nonce(ssecurity: &str, nonce: &str) -> Result<String, String> {
     let mut h = Sha256::new();
@@ -66,7 +62,6 @@ pub fn signed_nonce(ssecurity: &str, nonce: &str) -> Result<String, String> {
     h.update(b64_decode(nonce)?);
     Ok(B64.encode(h.finalize()))
 }
-
 
 pub fn sign(uri: &str, method: &str, signed_nonce: &str, params: &[(String, String)]) -> String {
     let mut s = format!("{}&{}", method.to_uppercase(), uri);
@@ -81,7 +76,6 @@ pub fn sign(uri: &str, method: &str, signed_nonce: &str, params: &[(String, Stri
     B64.encode(Sha1::digest(s.as_bytes()))
 }
 
-
 fn rc4_b64(password: &str, payload: &str) -> Result<String, String> {
     let key = b64_decode(password)?;
     let mut cipher = Rc4::new(&key);
@@ -91,7 +85,6 @@ fn rc4_b64(password: &str, payload: &str) -> Result<String, String> {
     cipher.apply(&mut buf);
     Ok(B64.encode(buf))
 }
-
 
 /// Matches mijiaAPI.miutils.generate_enc_params, including parameter order.
 pub fn enc_params(
@@ -116,7 +109,6 @@ pub fn enc_params(
     Ok(params)
 }
 
-
 pub fn decrypt(ssecurity: &str, nonce: &str, payload: &str) -> Result<String, String> {
     let sn = signed_nonce(ssecurity, nonce)?;
     let key = b64_decode(&sn)?;
@@ -138,19 +130,19 @@ pub fn decrypt(ssecurity: &str, nonce: &str, payload: &str) -> Result<String, St
     Ok(out)
 }
 
-
 pub fn quote_plus(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' => {
+                out.push(b as char)
+            }
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{:02X}", b)),
         }
     }
     out
 }
-
 
 pub fn form_encode(pairs: &[(String, String)]) -> String {
     pairs
@@ -159,7 +151,6 @@ pub fn form_encode(pairs: &[(String, String)]) -> String {
         .collect::<Vec<_>>()
         .join("&")
 }
-
 
 pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -193,12 +184,12 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-
 pub fn random_chars(chars: &[u8], n: usize) -> String {
     let mut rng = rand::thread_rng();
-    (0..n).map(|_| chars[rng.gen_range(0..chars.len())] as char).collect()
+    (0..n)
+        .map(|_| chars[rng.gen_range(0..chars.len())] as char)
+        .collect()
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -212,13 +203,26 @@ mod tests {
         let sn = signed_nonce(ssecurity, nonce).unwrap();
         assert_eq!(sn, "orKmTfXSmjxH5buzmMmekQvAJQRKO8dv97WJHL8u8bU=");
 
-        let params = vec![("data".to_string(), "{\"fg\":true,\"limit\":300}".to_string())];
-        let out = enc_params("/v2/homeroom/gethome_merged", "POST", &sn, nonce, params, ssecurity)
-            .unwrap();
+        let params = vec![(
+            "data".to_string(),
+            "{\"fg\":true,\"limit\":300}".to_string(),
+        )];
+        let out = enc_params(
+            "/v2/homeroom/gethome_merged",
+            "POST",
+            &sn,
+            nonce,
+            params,
+            ssecurity,
+        )
+        .unwrap();
         let map: std::collections::HashMap<_, _> = out.iter().cloned().collect();
 
         assert_eq!(map["data"], "A+oqW7bAAdh9trMRBkKMoPAM1oS7TO4=");
-        assert_eq!(map["rc4_hash__"], "PKZ9Dvi9DNB+h/1WAUnKs8tvhfDTHtbpEQU4MQ==");
+        assert_eq!(
+            map["rc4_hash__"],
+            "PKZ9Dvi9DNB+h/1WAUnKs8tvhfDTHtbpEQU4MQ=="
+        );
         assert_eq!(map["signature"], "0X2j1IUoH8cFXuC0ZBimrz+Nwn4=");
         assert_eq!(map["ssecurity"], ssecurity);
         assert_eq!(map["_nonce"], nonce);

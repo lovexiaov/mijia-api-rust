@@ -1,0 +1,26 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-29
+
+首个可用版本。协议逻辑对应上游
+[`Do1e/mijia-api`](https://github.com/Do1e/mijia-api) `2cc61f2e4ae21d9e3736e450c968bbe53c87ebd1`（5.0.0）。
+
+### Added
+
+- Rust 协议核心：RC4 / SHA1 / SHA256 签名、nonce、表单编码，含与 Python 逐字节一致的金标准向量测试。
+- 登录：二维码登录（`login_begin` / `login_poll`）、Token 自动刷新、凭证落盘。
+- 数据接口：家庭、房间、设备（含共享设备）、场景、miot-spec 规格解析。
+- 设备操作：属性读写、动作调用，含类型强制、范围校验与错误码翻译。
+- 稳定的 C ABI（`mijia_abi_version` / `mijia_new` / `mijia_call` / `mijia_free` / `mijia_free_string`），JSON 进出。
+- 绑定：Python（ctypes + CLI）、Node（koffi）、C（原生 demo）。
+- `build_info` 方法，运行时返回上游仓库、commit 与版本。
+- macOS 27 工具链兼容：修复 `ld64` 生成的字符串池未对齐导致 `dlopen` 失败的问题。
+- 跨平台：Unix 使用 `localtime_r` 读取 DST，Windows 回退为无 DST。
+
+[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.1.0

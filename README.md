@@ -1,11 +1,24 @@
-# mijia-core —— 米家协议 Rust 核心 + 多语言绑定
+# mijia-api-rust
+
+[![CI](https://github.com/lovexiaov/mijia-api-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/lovexiaov/mijia-api-rust/actions/workflows/ci.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 
 把米家（米家 API / miot-spec）协议**实现一次**，编译成动态库，通过稳定的 **C ABI（JSON in / JSON out）**
 被 Python / Node / C / 任何支持 FFI 的语言调用。
 
+> **状态**：`0.1.0`，早期版本，接口仍可能调整。
+>
 > **上游对应版本**：[`Do1e/mijia-api`](https://github.com/Do1e/mijia-api) @
 > `2cc61f2e4ae21d9e3736e450c968bbe53c87ebd1`（`5.0.0`）。
 > 方法级映射与差异说明见 [`UPSTREAM.md`](UPSTREAM.md)，运行时可用 `build_info` 查询。
+
+## 为什么
+
+- **一份实现，多语言复用**：协议、签名、加解密只在 Rust 里写一次，Python / Node / C / Java / Go 都通过 C ABI 调用。
+- **稳定的二进制接口**：只有 5 个导出符号，JSON 进出，升级语言绑定不需要重新编译核心。
+- **无系统依赖**：TLS 用 `rustls`，不链接 OpenSSL，交叉编译和分发更简单。
+- **可追溯**：上游 commit、方法映射、未移植清单都记录在 [`UPSTREAM.md`](UPSTREAM.md)。
 
 ```
 ┌─────────────┐   ┌─────────────┐   ┌─────────────┐
@@ -24,23 +37,52 @@
                   └─────────────┘
 ```
 
-## 目录
+## 快速开始
 
-| 路径 | 说明 |
-| --- | --- |
-| `src/crypto.rs` | RC4、SHA1/SHA256 签名、nonce、表单编码；含金标准向量测试 |
-| `src/auth.rs` | `auth.json` 读写、UA / deviceId / pass_o 生成 |
-| `src/client.rs` | HTTP、登录（二维码 / Token 刷新）、设备 / 家庭 / 场景、属性与动作 |
-| `src/spec.rs` | miot-spec.org 规格解析、重名去重 |
-| `src/device.rs` | 设备定位、属性读写、动作调用、类型强制与范围校验 |
-| `src/lib.rs` | C ABI 与 JSON 方法分发 |
-| `include/mijia.h` | C 头文件 |
-| `bindings/python/` | ctypes 绑定 + CLI |
-| `bindings/node/` | koffi FFI demo |
-| `bindings/c/` | 原生 C 消费者 |
-| `tools/fix_macho_align.py` | macOS 27 字符串池对齐修补 |
-| `tools/build.sh` | 构建 + 修补 + 自检一条龙 |
-| `UPSTREAM.md` | 上游 commit、方法映射、未移植清单 |
+```bash
+git clone https://github.com/lovexiaov/mijia-api-rust.git
+cd mijia-api-rust
+
+./tools/build.sh          # 构建 + macOS 对齐修补 + dlopen 自检
+cargo test --release      # 金标准向量（与 Python 逐字节一致）
+
+export MIJIA_AUTH=/path/to/auth.json   # 指向已有的米家凭证
+
+cd bindings/python
+python3 cli.py login      # 首次：打印二维码链接，手机米家 APP 扫码
+python3 cli.py list
+python3 cli.py get 温湿度计 temperature
+python3 cli.py set 客厅灯 on false
+```
+
+凭证解析顺序（三种绑定一致）：`MIJIA_AUTH` 环境变量 → 当前目录 `auth.json` →
+`~/.config/mijia-api/auth.json`。也可以显式传 `--auth <path>` / `mijia_new(path)`。
+
+## 目录结构
+
+```
+mijia-api-rust/
+├── src/
+│   ├── crypto.rs      RC4、SHA1/SHA256 签名、nonce、表单编码（含金标准向量测试）
+│   ├── auth.rs        auth.json 读写、UA / deviceId / pass_o 生成
+│   ├── client.rs      HTTP、登录、Token 刷新、家庭 / 设备 / 场景、属性与动作
+│   ├── spec.rs        miot-spec.org 规格解析与重名去重
+│   ├── device.rs      设备定位、属性读写、动作调用、类型强制与范围校验
+│   └── lib.rs         C ABI 与 JSON 方法分发
+├── include/mijia.h    C 头文件
+├── bindings/
+│   ├── python/        ctypes 绑定 + CLI
+│   ├── node/          koffi FFI demo
+│   └── c/             原生 C 消费者
+├── tools/
+│   ├── build.sh       构建 + 修补 + 自检一条龙
+│   └── fix_macho_align.py  macOS 27 字符串池对齐修补
+├── UPSTREAM.md        上游 commit、方法映射、未移植清单
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── SECURITY.md
+└── LICENSE            GPL-3.0
+```
 
 ## C ABI
 
@@ -82,51 +124,7 @@ void  mijia_free_string(char *text);
 
 `device` 可以是 `did`，也可以是唯一的设备名；重名时会报错并列出候选 `did`。
 
-## 构建
-
-```bash
-cd mijia-api-rust
-./tools/build.sh            # release 构建 + macOS 修补 + dlopen 自检
-cargo test --release        # 金标准向量（与 Python 逐字节一致）
-```
-
-`tools/build.sh` 做的事：
-
-1. `cargo build --release`
-2. macOS：`codesign --remove-signature`
-3. `tools/fix_macho_align.py`：把字符串池前插 4 字节对齐
-4. `codesign -f -s -`：重新 ad-hoc 签名
-5. 用 `ctypes` 实际 `dlopen` 一次，确认 ABI 可加载
-
-### macOS 27 的坑（重要）
-
-新版 `ld64`（`ld-27106`）生成 `LC_SYMTAB.stroff` 时只保证 **4 字节对齐**，而 macOS 27 的 dyld
-会直接拒绝加载：
-
-```
-mis-aligned LINKEDIT string pool, fileOffset=0x00265F2C
-```
-
-试过无效的方案：`-no_fixup_chains`、`strip=symbols`、`-ld_classic`、`-no_function_starts`、
-`-dead_strip`（`stroff % 8` 仍然是 4）。
-
-有效方案：在字符串池前插入 4 字节零填充，并把所有 `>= stroff` 的偏移整体 +4：
-
-- `LC_SYMTAB.stroff`
-- `__LINKEDIT` 的 `filesize` / `vmsize`
-- `LC_CODE_SIGNATURE` / `LC_FUNCTION_STARTS` / `LC_DYLD_*` 等 `dataoff`
-- `LC_DYSYMTAB` 的各表偏移
-
-然后重新签名。符号的 `n_strx` 是相对字符串池的偏移，整体平移不会破坏引用。
-
-## 运行
-
-凭证解析顺序（三种绑定一致）：`MIJIA_AUTH` 环境变量 → 当前目录 `auth.json` →
-`~/.config/mijia-api/auth.json`。也可以显式传 `--auth <path>` / `mijia_new(path)`。
-
-```bash
-export MIJIA_AUTH=/path/to/auth.json   # 指向已有的米家凭证
-```
+## 绑定
 
 ### Python
 
@@ -166,19 +164,46 @@ clang -O2 -I include bindings/c/demo.c -L target/release -lmijia -o /tmp/mijia_d
 DYLD_LIBRARY_PATH=target/release /tmp/mijia_demo "$MIJIA_AUTH" ping '{}'
 ```
 
-## 已验证（真实账号）
+## 构建
 
-| 项目 | 结果 |
-| --- | --- |
-| 金标准向量 | Rust 与 Python 逐字节一致 |
-| 设备列表 | 13 台，含家庭 / 房间归属 |
-| 读属性 | 温湿度计 `temperature=26.2`、`relative_humidity=32.1` |
-| 写属性 | 客厅灯 `on` false → true，回读一致（`code=1` 网关已接收） |
-| C ABI | Python / Node / C 三种消费者均调用成功 |
+```bash
+./tools/build.sh            # release 构建 + macOS 修补 + dlopen 自检
+cargo test --release        # 金标准向量
+```
 
-## 跨平台编译
+`tools/build.sh` 做的事：
+
+1. `cargo build --release`
+2. macOS：`codesign --remove-signature`
+3. `tools/fix_macho_align.py`：把字符串池前插 4 字节对齐
+4. `codesign -f -s -`：重新 ad-hoc 签名
+5. 用 `ctypes` 实际 `dlopen` 一次，确认 ABI 可加载
+
+### macOS 27 的坑
+
+新版 `ld64`（`ld-27106`）生成 `LC_SYMTAB.stroff` 时只保证 **4 字节对齐**，而 macOS 27 的 dyld
+会直接拒绝加载：
+
+```
+mis-aligned LINKEDIT string pool, fileOffset=0x00265F2C
+```
+
+试过无效的方案：`-no_fixup_chains`、`strip=symbols`、`-ld_classic`、`-no_function_starts`、
+`-dead_strip`（`stroff % 8` 仍然是 4）。
+
+有效方案：在字符串池前插入 4 字节零填充，并把所有 `>= stroff` 的偏移整体 +4：
+
+- `LC_SYMTAB.stroff`
+- `__LINKEDIT` 的 `filesize` / `vmsize`
+- `LC_CODE_SIGNATURE` / `LC_FUNCTION_STARTS` / `LC_DYLD_*` 等 `dataoff`
+- `LC_DYSYMTAB` 的各表偏移
+
+然后重新签名。符号的 `n_strx` 是相对字符串池的偏移，整体平移不会破坏引用。
+
+## 跨平台
 
 核心只依赖 `ureq`(rustls) / `serde_json` / `ring` 等纯 Rust 库，交叉编译不需要系统 OpenSSL。
+CI 在 Linux / macOS / Windows 上跑 `fmt`、`clippy`、`test` 与 release 构建。
 
 | 目标 | target triple | 备注 |
 | --- | --- | --- |
@@ -195,10 +220,41 @@ rustup target add x86_64-apple-darwin
 cargo build --release --target x86_64-apple-darwin
 ```
 
+## 已验证（真实账号）
+
+| 项目 | 结果 |
+| --- | --- |
+| 金标准向量 | Rust 与 Python 逐字节一致 |
+| 设备列表 | 13 台，含家庭 / 房间归属 |
+| 读属性 | 温湿度计 `temperature=26.2`、`relative_humidity=32.1` |
+| 写属性 | 客厅灯 `on` false → true，回读一致（`code=1` 网关已接收） |
+| C ABI | Python / Node / C 三种消费者均调用成功 |
+
 ## 已知限制
 
 - 首次登录必须人工扫码（米家没有开放密码登录）。
 - 米家插座 `chuangmi.plug.212a01` 的统计接口返回 `code: -8`，属于设备侧限制，与实现无关。
 - 属性写入返回 `code=1` 表示「网关已接收指令」，最终状态以回读为准。
 - 每次设备操作默认 sleep 0.5s（对齐上游 `mijiaDevice`），可用 `MIJIA_SLEEP` 调整。
-- 上游 `Do1e/mijia-api` 为 GPL-3.0；本目录是独立 POC，未修改上游代码，发布前需评估许可证影响。
+- 耗材、统计、MCP server 尚未移植，详见 [`UPSTREAM.md`](UPSTREAM.md#未移植的部分)。
+
+## 贡献
+
+欢迎 issue 与 PR，请先阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)。
+
+## 安全
+
+凭证（`auth.json`）可直接控制账号下的真实设备。请勿提交或公开任何令牌，
+漏洞请通过 [私密渠道](SECURITY.md) 报告。
+
+## 许可证
+
+[GPL-3.0-or-later](LICENSE)。本项目是 [`Do1e/mijia-api`](https://github.com/Do1e/mijia-api)
+（GPL-3.0-or-later）的协议移植实现，属于衍生作品，沿用同一许可证。
+
+## 致谢
+
+- [`Do1e/mijia-api`](https://github.com/Do1e/mijia-api)：协议实现与文档的主要参考
+- [miot-spec.org](https://miot-spec.org)：设备规格
+- `ureq`、`rustls`、`serde`、`koffi` 等开源项目

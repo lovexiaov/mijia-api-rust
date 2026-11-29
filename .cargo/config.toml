@@ -1,9 +1,0 @@
-# 项目级覆盖：把全局的 TUNA git 索引换成 sparse 索引，避免拉取完整 git index。
-[source.crates-io]
-replace-with = "tuna-sparse"
-
-[source.tuna-sparse]
-registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
-
-[net]
-git-fetch-with-cli = true
