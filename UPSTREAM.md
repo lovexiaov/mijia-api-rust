@@ -85,6 +85,14 @@ PyPI 上的 `mijiaAPI==5.0.0` 发布于上述 commit 之前，两者只有 `miji
 | `set_prop` | `device::set_prop` | `devices.py:153 mijiaDevice.set` |
 | `run_action` | `device::run_action` | `devices.py:227 mijiaDevice.run_action` |
 
+## 与上游的实现差异
+
+| 项目 | 上游 | 本实现 |
+| --- | --- | --- |
+| 统计 `key` 写法 | 原样透传，型号不匹配时直接报 `code: -8` | 原样发送；遇 `-8` 且 key 形如 `siid.piid` / `prop.siid.piid` 时自动互换重试一次（`chuangmi.plug.212a01` 需要 `prop.5.1`） |
+| 登录 | 阻塞式 `login()` | 额外提供 `login_begin` / `login_poll` 两段式，便于在 GUI / Web 里展示二维码 |
+| 设备 `spec_type` | 使用 `mijiaDevice` 暴露的 `spec_type` | 直接取设备列表里的 `spec_type`，与上游 HEAD 行为一致 |
+
 ## 未移植的部分
 
 | 上游 | 原因 |

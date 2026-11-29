@@ -118,6 +118,10 @@ void  mijia_free_string(char *text);
 | `run_scene` | `{scene}` | 执行结果（scene_id 或唯一名称） |
 | `list_consumables` | `{home_id?}` | 耗材数组（含 `home_id`） |
 | `statistics` | `{did, key, data_type, limit, time_start, time_end}`，或 `{params: [...]}` 批量 | 统计结果 |
+
+`statistics` 的 `key` 是小米侧的「统计上报字段名」：多数型号是 `siid.piid`，
+部分型号（如 `chuangmi.plug.212a01`）要求 `prop.siid.piid`。核心在收到
+`code: -8` 时会自动互换这两种写法重试一次。
 | `device_info` | `{device}` | 型号 + 属性 / 动作规格 |
 | `get_prop` | `{device, prop}` | `{value}` |
 | `set_prop` | `{device, prop, value}` | `{code, accepted}` |
@@ -139,7 +143,7 @@ python3 cli.py set 客厅灯 on false
 python3 cli.py info 客厅灯
 python3 cli.py scenes
 python3 cli.py consumables              # 耗材（滤芯 / 电池等）
-python3 cli.py stats 米家插座 5.1        # 统计，key 为 siid.piid
+python3 cli.py stats 米家插座 power-consumption --days 90   # 统计，可传属性名或 siid.piid
 python3 cli.py raw build_info           # 查看 ABI / 上游 commit
 ```
 
@@ -233,7 +237,7 @@ cargo build --release --target x86_64-apple-darwin
 | 读属性 | 温湿度计 `temperature=26.2`、`relative_humidity=32.1` |
 | 写属性 | 客厅灯 `on` false → true，回读一致（`code=1` 网关已接收） |
 | 耗材列表 | 温湿度计剩余电量 50 |
-| 统计接口 | 请求形状与 Python 参考实现一致（米家插座返回 `-8`，设备侧限制） |
+| 统计接口 | 米家插座 `prop.5.1` 日/周/月统计返回真实数据（该型号不支持 `stat_hour_v3`） |
 | C ABI | Python / Node / C 三种消费者均调用成功 |
 
 ## 已知限制
@@ -242,7 +246,7 @@ cargo build --release --target x86_64-apple-darwin
 - 米家插座 `chuangmi.plug.212a01` 的统计接口返回 `code: -8`，属于设备侧限制，与实现无关。
 - 属性写入返回 `code=1` 表示「网关已接收指令」，最终状态以回读为准。
 - 每次设备操作默认 sleep 0.5s（对齐上游 `mijiaDevice`），可用 `MIJIA_SLEEP` 调整。
-- 统计接口只支持部分设备，`key`（`siid.piid`）与 `data_type` 需按型号尝试；米家插座返回 `-8` 属设备侧限制。
+- 统计接口需要小米侧为型号开白名单，`data_type` 支持程度因型号而异（米家插座支持日/周/月，不支持小时）；`key` 的 `prop.` 前缀由核心自动兼容。
 - MCP server 与日志抽象尚未实现，详见 [`UPSTREAM.md`](UPSTREAM.md#未移植的部分)。
 
 ## 贡献

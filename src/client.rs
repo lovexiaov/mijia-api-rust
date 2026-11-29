@@ -753,6 +753,9 @@ impl Client {
 
     /// 设备统计。参数原样透传给 `/v2/user/statistics`，对应上游
     /// `get_statistics`：传对象返回单个结果，传数组返回结果数组。
+    ///
+    /// `key` 在不同型号上写法不同（`5.1` 或 `prop.5.1`），这里在
+    /// `code: -8 invalid params` 时自动换一种写法重试一次。
     pub fn statistics(&mut self, query: Value) -> Result<Value, String> {
         let single = query.is_object();
         let queries = match query {
@@ -762,13 +765,35 @@ impl Client {
 
         let mut results = Vec::new();
         for param in queries {
-            results.push(self.request("/v2/user/statistics", param, true)?);
+            results.push(self.statistics_one(param)?);
         }
 
         if single {
             Ok(results.into_iter().next().unwrap_or(Value::Null))
         } else {
             Ok(Value::Array(results))
+        }
+    }
+
+    fn statistics_one(&mut self, mut param: Value) -> Result<Value, String> {
+        let key = param
+            .get("key")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        match self.request("/v2/user/statistics", param.clone(), true) {
+            Ok(value) => Ok(value),
+            Err(err) if err.starts_with("code: -8") => match alternate_key(&key) {
+                Some(alt) => {
+                    if let Some(obj) = param.as_object_mut() {
+                        obj.insert("key".to_string(), json!(alt));
+                    }
+                    self.request("/v2/user/statistics", param, true)
+                }
+                None => Err(err),
+            },
+            Err(err) => Err(err),
         }
     }
 
@@ -912,4 +937,43 @@ fn truncate(text: &str, max: usize) -> String {
         return text.to_string();
     }
     text.chars().take(max).collect::<String>() + "..."
+}
+
+/// 统计 key 的另一种写法：`5.1` <-> `prop.5.1`。
+///
+/// 小米统计接口的 `key` 是「统计上报的字段名」，不同型号配置不同：
+/// 多数设备用 `siid.piid`，部分设备（如 `chuangmi.plug.212a01`）要求
+/// `prop.siid.piid`。这里只对形如数字.数字的 key 做互换。
+fn alternate_key(key: &str) -> Option<String> {
+    if let Some(rest) = key.strip_prefix("prop.") {
+        return is_siid_piid(rest).then(|| rest.to_string());
+    }
+    is_siid_piid(key).then(|| format!("prop.{key}"))
+}
+
+fn is_siid_piid(key: &str) -> bool {
+    match key.split_once('.') {
+        Some((siid, piid)) => {
+            !siid.is_empty()
+                && !piid.is_empty()
+                && siid.chars().all(|c| c.is_ascii_digit())
+                && piid.chars().all(|c| c.is_ascii_digit())
+        }
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statistics_key_alternates() {
+        assert_eq!(alternate_key("5.1").as_deref(), Some("prop.5.1"));
+        assert_eq!(alternate_key("prop.5.1").as_deref(), Some("5.1"));
+        assert_eq!(alternate_key("powerCost"), None);
+        assert_eq!(alternate_key("prop.powerCost"), None);
+        assert_eq!(alternate_key("5"), None);
+        assert_eq!(alternate_key("prop."), None);
+    }
 }

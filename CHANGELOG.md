@@ -9,7 +9,12 @@
 
 - `list_consumables`：耗材列表，对应上游 `get_consumable_items`。
 - `statistics`：设备统计，对应上游 `get_statistics`，支持单条与批量查询。
-- Python CLI 新增 `consumables` 与 `stats` 子命令。
+- Python CLI 新增 `consumables` 与 `stats` 子命令；`stats` 的 `key` 可直接传属性名。
+
+### Fixed
+
+- 统计接口自动兼容 `siid.piid` / `prop.siid.piid` 两种 key 写法，
+  修复 `chuangmi.plug.212a01` 等型号返回 `code: -8 invalid params` 的问题。
 
 ## [0.1.0] - 2026-11-29
 

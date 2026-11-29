@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -121,10 +122,19 @@ def cmd_consumables(args, client):
 
 def cmd_stats(args, client):
     info = client.call("device_info", device=args.device)
+
+    key = args.key
+    if not re.fullmatch(r"(?:prop\.)?\d+\.\d+", key):
+        # 允许直接传属性名，自动从规格里取 siid.piid。
+        prop = next((p for p in info["properties"] if p["name"] == key), None)
+        if prop is None:
+            raise MijiaError(f"设备 {args.device} 没有属性 {key}")
+        key = f"prop.{prop['method']['siid']}.{prop['method']['piid']}"
+
     now = int(time.time())
     query = {
         "did": info["did"],
-        "key": args.key,
+        "key": key,
         "data_type": args.type,
         "limit": args.limit,
         "time_start": now - args.days * 86400,
@@ -178,7 +188,7 @@ def build_parser():
 
     p = sub.add_parser("stats")
     p.add_argument("device")
-    p.add_argument("key", help="siid.piid，例如 7.1")
+    p.add_argument("key", help="属性名（如 power-consumption）或 siid.piid / prop.siid.piid")
     p.add_argument("--type", default="stat_day_v3", help="stat_hour_v3 / stat_day_v3 / ...")
     p.add_argument("--limit", type=int, default=7)
     p.add_argument("--days", type=int, default=7)
