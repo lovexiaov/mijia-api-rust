@@ -691,6 +691,87 @@ impl Client {
         )
     }
 
+    /// 耗材列表。`home_id` 为 None 时遍历所有家庭，对应上游
+    /// `get_consumable_items` / `_get_consumable_items`。
+    pub fn consumables(&mut self, home_id: Option<&str>) -> Result<Value, String> {
+        let homes = match home_id {
+            Some(id) => vec![json!({ "id": id })],
+            None => self.homes()?.as_array().cloned().unwrap_or_default(),
+        };
+
+        let mut items = Vec::new();
+        for home in homes {
+            let id = value_to_string(&home["id"]);
+            if id.is_empty() {
+                continue;
+            }
+            items.extend(self.consumables_in_home(&id)?);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn consumables_in_home(&mut self, home_id: &str) -> Result<Vec<Value>, String> {
+        let owner = self.home_owner(home_id)?;
+        let home_id_num: i64 = home_id
+            .parse()
+            .map_err(|_| format!("非法 home_id: {home_id}"))?;
+
+        let result = self.request(
+            "/v2/home/standard_consumable_items",
+            json!({
+                "home_id": home_id_num,
+                "owner_id": owner,
+                "filter_ignore": true
+            }),
+            true,
+        )?;
+
+        let mut items = Vec::new();
+        let raw = result["items"]
+            .as_array()
+            .and_then(|list| list.first())
+            .and_then(|first| first["consumes_data"].as_array());
+
+        for item in raw.cloned().unwrap_or_default() {
+            let mut item = item;
+            // 上游把只含一项的 details 数组展开成对象。
+            let unwrap = item
+                .get("details")
+                .and_then(|d| d.as_array())
+                .map(|d| d.len() == 1)
+                .unwrap_or(false);
+            if unwrap {
+                item["details"] = item["details"][0].clone();
+            }
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("home_id".to_string(), json!(home_id));
+            }
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// 设备统计。参数原样透传给 `/v2/user/statistics`，对应上游
+    /// `get_statistics`：传对象返回单个结果，传数组返回结果数组。
+    pub fn statistics(&mut self, query: Value) -> Result<Value, String> {
+        let single = query.is_object();
+        let queries = match query {
+            Value::Array(items) => items,
+            other => vec![other],
+        };
+
+        let mut results = Vec::new();
+        for param in queries {
+            results.push(self.request("/v2/user/statistics", param, true)?);
+        }
+
+        if single {
+            Ok(results.into_iter().next().unwrap_or(Value::Null))
+        } else {
+            Ok(Value::Array(results))
+        }
+    }
+
     pub fn get_props(&mut self, params: Value) -> Result<Value, String> {
         self.request(
             "/miotspec/prop/get",

@@ -74,6 +74,8 @@ PyPI 上的 `mijiaAPI==5.0.0` 发布于上述 commit 之前，两者只有 `miji
 | `list_devices` | `client::all_devices` | `apis.py:428 get_devices_list` + `460 get_shared_devices_list` |
 | `list_scenes` | `client::scenes` | `apis.py:376 _get_scenes_list` + `487 get_scenes_list` |
 | `run_scene` | `client::run_scene` | `apis.py:517 run_scene` |
+| `list_consumables` | `client::consumables` | `apis.py:539 get_consumable_items` + `385 _get_consumable_items` |
+| `statistics` | `client::statistics` | `apis.py:782 get_statistics` |
 | — | `client::get_props` | `apis.py:576 get_devices_prop` |
 | — | `client::set_props` | `apis.py:638 set_devices_prop` |
 | — | `client::action` | `apis.py:706 run_action` |
@@ -87,8 +89,6 @@ PyPI 上的 `mijiaAPI==5.0.0` 发布于上述 commit 之前，两者只有 `miji
 
 | 上游 | 原因 |
 | --- | --- |
-| `apis.py:539 get_consumable_items` | 耗材接口，POC 未覆盖 |
-| `apis.py:782 get_statistics` | 实测米家插座返回 `code: -8`，设备侧限制 |
 | `__main__.py` CLI | 本仓库用 C ABI + 各语言绑定替代 |
 | `mcp_server.py` | 可在 ABI 之上另行实现 |
 | `logger.py` | Rust 侧未做日志抽象 |

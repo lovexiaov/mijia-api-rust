@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- `list_consumables`：耗材列表，对应上游 `get_consumable_items`。
+- `statistics`：设备统计，对应上游 `get_statistics`，支持单条与批量查询。
+- Python CLI 新增 `consumables` 与 `stats` 子命令。
+
 ## [0.1.0] - 2026-11-29
 
 首个可用版本。协议逻辑对应上游

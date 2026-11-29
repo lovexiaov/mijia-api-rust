@@ -62,6 +62,9 @@ try {
   const sensor = devices.find((d) => d.model === "miaomiaoce.sensor_ht.t2") || devices[0];
   const temp = invoke("get_prop", { device: sensor.did, prop: "temperature" });
   console.log(`${sensor.name} temperature = ${temp.value}`);
+
+  const consumables = invoke("list_consumables");
+  console.log(`耗材: ${consumables.length} 项`);
 } finally {
   freeCtx(ctx);
 }

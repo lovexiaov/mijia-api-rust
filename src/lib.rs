@@ -182,6 +182,15 @@ fn dispatch(client: &mut client::Client, method: &str, params: &Value) -> Result
         "list_devices" => list_devices(client),
         "list_scenes" => client.scenes(),
         "run_scene" => client.run_scene(&param_str(params, "scene")?),
+        "list_consumables" => client.consumables(params.get("home_id").and_then(|v| v.as_str())),
+        "statistics" => {
+            // 支持 {params: {...}} / {params: [{...}]} 批量形式，也支持直接传查询对象。
+            let query = params
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| params.clone());
+            client.statistics(query)
+        }
         "get_prop" => device::get_prop(
             client,
             &param_str(params, "device")?,

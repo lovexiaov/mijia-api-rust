@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from mijia import Mijia, MijiaError
@@ -98,6 +99,40 @@ def cmd_scenes(args, client):
     dump(client.call("list_scenes"))
 
 
+def cmd_consumables(args, client):
+    params = {"home_id": args.home_id} if args.home_id else {}
+    items = client.call("list_consumables", **params)
+    if args.json:
+        dump(items)
+        return
+    if not items:
+        print("没有耗材信息")
+        return
+    for item in items:
+        details = item.get("details")
+        if isinstance(details, dict):
+            desc = details.get("description", "")
+            value = details.get("value", "")
+            print(f"{item.get('name', '')} / {desc}: {value}")
+        else:
+            print(f"{item.get('name', '')}: {json.dumps(details, ensure_ascii=False)}")
+    print(f"\n共 {len(items)} 项")
+
+
+def cmd_stats(args, client):
+    info = client.call("device_info", device=args.device)
+    now = int(time.time())
+    query = {
+        "did": info["did"],
+        "key": args.key,
+        "data_type": args.type,
+        "limit": args.limit,
+        "time_start": now - args.days * 86400,
+        "time_end": now,
+    }
+    dump(client.call("statistics", params=query))
+
+
 def cmd_scene(args, client):
     print(client.call("run_scene", scene=args.scene))
 
@@ -136,6 +171,18 @@ def build_parser():
     p = sub.add_parser("scene")
     p.add_argument("scene")
     p.set_defaults(func=cmd_scene)
+
+    p = sub.add_parser("consumables")
+    p.add_argument("home_id", nargs="?")
+    p.set_defaults(func=cmd_consumables)
+
+    p = sub.add_parser("stats")
+    p.add_argument("device")
+    p.add_argument("key", help="siid.piid，例如 7.1")
+    p.add_argument("--type", default="stat_day_v3", help="stat_hour_v3 / stat_day_v3 / ...")
+    p.add_argument("--limit", type=int, default=7)
+    p.add_argument("--days", type=int, default=7)
+    p.set_defaults(func=cmd_stats)
 
     p = sub.add_parser("raw")
     p.add_argument("method")
