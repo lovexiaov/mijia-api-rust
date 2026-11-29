@@ -55,6 +55,6 @@ body:
     id: version
     attributes:
       label: 版本或 commit
-      description: `python3 cli.py raw build_info` 的输出，或 `git rev-parse --short HEAD`
+      description: "`python3 cli.py raw build_info` 的输出，或 `git rev-parse --short HEAD`"
     validations:
       required: true
