@@ -11,8 +11,9 @@ use std::env;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -38,6 +39,8 @@ struct AppState {
     /// This in-memory cache lets the list and detail pages paint immediately
     /// with the last known state, then refresh in the background.
     cache: Arc<RwLock<HashMap<String, HashMap<String, Value>>>>,
+    /// `prop` name -> `prop.siid.piid`, used by the statistics endpoint.
+    keys: Arc<RwLock<HashMap<String, HashMap<String, String>>>>,
 }
 
 impl AppState {
@@ -57,6 +60,30 @@ impl AppState {
             .and_then(|cache| cache.get(device).cloned())
             .map(|values| json!(values))
             .unwrap_or(Value::Null)
+    }
+
+    fn remember_keys(&self, device: &str, info: &Value) {
+        let mut map = HashMap::new();
+        for prop in info["properties"].as_array().into_iter().flatten() {
+            let name = prop["name"].as_str().unwrap_or("");
+            let siid = prop["method"]["siid"].as_i64();
+            let piid = prop["method"]["piid"].as_i64();
+            if let (false, Some(siid), Some(piid)) = (name.is_empty(), siid, piid) {
+                map.insert(name.to_string(), format!("prop.{siid}.{piid}"));
+            }
+        }
+        if !map.is_empty() {
+            if let Ok(mut keys) = self.keys.write() {
+                keys.insert(device.to_string(), map);
+            }
+        }
+    }
+
+    fn key_for(&self, device: &str, prop: &str) -> Option<String> {
+        self.keys
+            .read()
+            .ok()
+            .and_then(|keys| keys.get(device).and_then(|map| map.get(prop).cloned()))
     }
 }
 
@@ -208,7 +235,149 @@ async fn device_info(State(state): State<AppState>, UrlPath(device): UrlPath<Str
     let model = info["model"].as_str().unwrap_or("");
     info["kind"] = json!(device_kind(spec_type, model));
     info["values"] = state.snapshot(&device);
+    state.remember_keys(&device, &info);
     Ok(Json(info))
+}
+
+#[derive(Deserialize)]
+struct StatsQuery {
+    prop: Option<String>,
+    key: Option<String>,
+    #[serde(rename = "type", default = "default_stats_type")]
+    data_type: String,
+    #[serde(default = "default_stats_days")]
+    days: i64,
+    limit: Option<u32>,
+}
+
+fn default_stats_type() -> String {
+    "stat_day_v3".to_string()
+}
+
+fn default_stats_days() -> i64 {
+    7
+}
+
+/// The statistics API returns values as strings such as `"[12.5]"`; take the
+/// first numeric token so the chart does not need to know device-specific
+/// payload shapes.
+fn first_number(text: &str) -> Option<f64> {
+    let mut token = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.' | 'e' | 'E') {
+            token.push(ch);
+        } else if !token.is_empty() {
+            if let Ok(value) = token.parse::<f64>() {
+                return Some(value);
+            }
+            token.clear();
+        }
+    }
+    token.parse::<f64>().ok()
+}
+
+fn history_points(raw: &Value) -> Vec<Value> {
+    let mut points = raw
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let time = item["time"].as_i64()?;
+            let value = item["value"].clone();
+            let text = value
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| value.to_string());
+            let number = first_number(&text)?;
+            Some(json!({ "time": time, "value": number, "raw": value }))
+        })
+        .collect::<Vec<_>>();
+    points.sort_by_key(|point| point["time"].as_i64().unwrap_or(0));
+    points
+}
+
+async fn device_stats(
+    State(state): State<AppState>,
+    UrlPath(device): UrlPath<String>,
+    Query(query): Query<StatsQuery>,
+) -> ApiResult {
+    let prop = query.prop.unwrap_or_default();
+    let key = match query.key.filter(|key| !key.trim().is_empty()) {
+        Some(key) => key,
+        None => {
+            if prop.is_empty() {
+                return Err(ApiError::new("缺少 prop 或 key"));
+            }
+            if let Some(key) = state.key_for(&device, &prop) {
+                key
+            } else {
+                let info = call(&state, "device_info", json!({ "device": &device })).await?;
+                state.remember_keys(&device, &info);
+                state
+                    .key_for(&device, &prop)
+                    .ok_or_else(|| ApiError::new(format!("设备 {device} 没有属性 {prop}")))?
+            }
+        }
+    };
+
+    let days = query.days.clamp(1, 365);
+    let limit = query
+        .limit
+        .unwrap_or_else(|| {
+            if query.data_type.contains("hour") {
+                days.saturating_mul(24).min(1000) as u32
+            } else {
+                days as u32
+            }
+        })
+        .clamp(1, 1000);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| ApiError::new(format!("系统时间异常: {error}")))?
+        .as_secs() as i64;
+
+    let mut data_type = query.data_type;
+    let params = json!({
+        "did": &device,
+        "key": &key,
+        "data_type": &data_type,
+        "limit": limit,
+        "time_start": now - days * 86_400,
+        "time_end": now,
+    });
+    let mut result = call(&state, "statistics", params).await;
+
+    // Older devices use the same statistics type without the `_v3` suffix.
+    if let Err(error) = &result {
+        if error.0.starts_with("code: -8") {
+            if let Some(fallback) = data_type.strip_suffix("_v3") {
+                let fallback = fallback.to_string();
+                let retry = json!({
+                    "did": &device,
+                    "key": &key,
+                    "data_type": &fallback,
+                    "limit": limit,
+                    "time_start": now - days * 86_400,
+                    "time_end": now,
+                });
+                result = call(&state, "statistics", retry).await;
+                data_type = fallback;
+            }
+        }
+    }
+
+    let raw = result?;
+    let points = history_points(&raw);
+    Ok(Json(json!({
+        "device": device,
+        "prop": prop,
+        "key": key,
+        "type": data_type,
+        "days": days,
+        "limit": limit,
+        "count": points.len(),
+        "points": points,
+    })))
 }
 
 async fn get_prop(
@@ -315,6 +484,7 @@ async fn main() {
     let state = AppState {
         mijia: Arc::new(mijia),
         cache: Arc::new(RwLock::new(HashMap::new())),
+        keys: Arc::new(RwLock::new(HashMap::new())),
     };
 
     let app = Router::new()
@@ -323,6 +493,7 @@ async fn main() {
         .route("/api/health", get(health))
         .route("/api/devices", get(list_devices))
         .route("/api/devices/{device}", get(device_info))
+        .route("/api/devices/{device}/stats", get(device_stats))
         .route(
             "/api/devices/{device}/props/{prop}",
             get(get_prop).put(set_prop),

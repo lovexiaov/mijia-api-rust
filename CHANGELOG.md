@@ -21,6 +21,9 @@
   前端升级为 app 式界面：按房间分组、按设备类型选择模板、依据实际属性生成控制项，
   支持 `#device=<did>` 深链、渐进式读取与服务端值缓存（`kind` / `state` / `values`），
   静态资源拆分为 `/assets/` 下的原生 ES Modules。
+- `example/` 历史数据：`GET /api/devices/{device}/stats` 封装核心 `statistics`，
+  详情页提供可折叠历史曲线，支持 24 小时 / 7 天 / 30 天，自动把属性名解析成
+  `prop.{siid}.{piid}`，聚合值归一化为数值后渲染 SVG；不支持统计的属性显示明确提示。
 - `.github/workflows/release.yml`：打 tag 后在各原生 runner 构建并发布产物。
 
 ### Fixed

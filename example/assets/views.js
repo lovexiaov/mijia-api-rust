@@ -19,6 +19,7 @@ import {
   state,
   summaryFor,
   syncStatuses,
+  unitFor,
   updateSyncButton,
   valuesOf,
   writable,
@@ -571,10 +572,310 @@ function buildPropertySections(device, info, ctx) {
       sectionBlock('状态', `${groups.status.length} 项`, propList(device, groups.status)),
     );
   }
+  const history = buildHistory(device, info);
+  if (history) sections.push(history);
   if (groups.advanced.length) {
     sections.push(advancedBlock(device, groups.advanced));
   }
   return sections;
+}
+
+function historyProps(info) {
+  const rank = new Map(HISTORY_NAMES.map((name, index) => [name, index]));
+  return (info.properties || [])
+    .filter((prop) => rank.has(prop.name) && readable(prop) && !isAdvanced(prop))
+    .sort((a, b) => rank.get(a.name) - rank.get(b.name));
+}
+
+const HISTORY_NAMES = [
+  'power-consumption',
+  'electricity',
+  'elec-count',
+  'electric-power',
+  'voltage',
+  'electric-current',
+  'temperature',
+  'relative-humidity',
+  'battery-level',
+  'weight-result',
+  'brightness',
+  'color-temperature',
+  'volume',
+  'running-duration',
+  'work-time',
+  'left-time',
+];
+
+const HISTORY_RANGES = [
+  { key: '24h', label: '24 小时', type: 'stat_hour_v3', days: 1, limit: 24 },
+  { key: '7d', label: '7 天', type: 'stat_day_v3', days: 7, limit: 7 },
+  { key: '30d', label: '30 天', type: 'stat_day_v3', days: 30, limit: 30 },
+];
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgEl(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    node.setAttribute(key, String(value));
+  }
+  return node;
+}
+
+function historyTime(timestamp, range) {
+  const date = new Date(Number(timestamp) * 1000);
+  if (range.key === '24h') {
+    return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:00`;
+  }
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function historyNumber(value) {
+  const abs = Math.abs(value);
+  if (abs >= 1000) return Math.round(value).toLocaleString('zh-CN');
+  if (abs >= 100) return String(Math.round(value));
+  if (abs >= 1) return String(Math.round(value * 10) / 10);
+  return String(Math.round(value * 100) / 100);
+}
+
+function renderHistoryChart(box, points, prop, range) {
+  const numeric = (points || [])
+    .map((point) => ({ time: Number(point.time), value: Number(point.value) }))
+    .filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))
+    .sort((a, b) => a.time - b.time);
+
+  if (!numeric.length) {
+    box.replaceChildren(el('div', { class: 'history-empty' }, '该时间段没有数据'));
+    return;
+  }
+
+  const width = Math.max(320, Math.round(box.clientWidth || 680));
+  const height = 220;
+  const pad = { top: 18, right: 16, bottom: 30, left: 52 };
+  const values = numeric.map((point) => point.value);
+  let min = Math.min(...values);
+  let max = Math.max(...values);
+  if (min === max) {
+    const delta = Math.abs(min) * 0.1 || 1;
+    min -= delta;
+    max += delta;
+    if (numeric.every((point) => point.value >= 0)) min = Math.max(0, min);
+  } else {
+    const delta = (max - min) * 0.1;
+    min -= delta;
+    max += delta;
+  }
+
+  const t0 = numeric[0].time;
+  const t1 = numeric[numeric.length - 1].time;
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const baseY = pad.top + plotH;
+  const xFor = (time) =>
+    t1 === t0 ? pad.left + plotW / 2 : pad.left + ((time - t0) / (t1 - t0)) * plotW;
+  const yFor = (value) => pad.top + ((max - value) / (max - min)) * plotH;
+  const unit = unitFor(prop.name);
+  const valueText = (value) => `${historyNumber(value)}${unit ? ` ${unit}` : ''}`;
+  const coords = numeric.map((point) => [xFor(point.time), yFor(point.value)]);
+
+  const svg = svgEl('svg', {
+    class: 'history-svg',
+    viewBox: `0 0 ${width} ${height}`,
+    role: 'img',
+    'aria-label': `${zhLabel(prop)}历史趋势`,
+  });
+
+  const defs = svgEl('defs');
+  const gradient = svgEl('linearGradient', {
+    id: 'history-fill',
+    x1: '0',
+    y1: '0',
+    x2: '0',
+    y2: '1',
+  });
+  gradient.append(
+    svgEl('stop', { offset: '0%', 'stop-color': '#1677ff', 'stop-opacity': '0.24' }),
+    svgEl('stop', { offset: '100%', 'stop-color': '#1677ff', 'stop-opacity': '0' }),
+  );
+  defs.append(gradient);
+  svg.append(defs);
+
+  for (let i = 0; i < 3; i += 1) {
+    const value = max - ((max - min) * i) / 2;
+    const y = yFor(value);
+    svg.append(
+      svgEl('line', {
+        class: 'history-grid',
+        x1: pad.left,
+        y1: y,
+        x2: width - pad.right,
+        y2: y,
+      }),
+    );
+    const label = svgEl('text', {
+      class: 'history-axis',
+      x: pad.left - 8,
+      y,
+      'text-anchor': 'end',
+      'dominant-baseline': 'middle',
+    });
+    label.textContent = valueText(value);
+    svg.append(label);
+  }
+
+  if (coords.length > 1) {
+    const area = [
+      `M${coords[0][0].toFixed(2)} ${baseY.toFixed(2)}`,
+      ...coords.map(([x, y]) => `L${x.toFixed(2)} ${y.toFixed(2)}`),
+      `L${coords[coords.length - 1][0].toFixed(2)} ${baseY.toFixed(2)}`,
+      'Z',
+    ].join(' ');
+    svg.append(svgEl('path', { class: 'history-area', d: area, fill: 'url(#history-fill)' }));
+  }
+
+  const line = coords
+    .map(([x, y], index) => `${index ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`)
+    .join(' ');
+  svg.append(svgEl('path', { class: 'history-line', d: line }));
+
+  if (coords.length <= 48) {
+    for (const [x, y] of coords) {
+      svg.append(svgEl('circle', { class: 'history-dot', cx: x, cy: y, r: 3 }));
+    }
+  }
+
+  const tickIndexes = [...new Set([0, Math.floor((numeric.length - 1) / 2), numeric.length - 1])];
+  for (const index of tickIndexes) {
+    const point = numeric[index];
+    const x = xFor(point.time);
+    const text = svgEl('text', {
+      class: 'history-axis',
+      x,
+      y: height - 8,
+      'text-anchor': index === 0 ? 'start' : index === numeric.length - 1 ? 'end' : 'middle',
+    });
+    text.textContent = historyTime(point.time, range);
+    svg.append(text);
+  }
+
+  box.replaceChildren(svg);
+}
+
+function buildHistory(device, info) {
+  const candidates = historyProps(info);
+  if (!candidates.length) return null;
+
+  let range = HISTORY_RANGES[1];
+  let loaded = false;
+  let request = 0;
+  const gen = state.gen;
+
+  const summaryNote = el('span', { class: 'summary-count' }, '按小时 / 天聚合');
+  const select = el(
+    'select',
+    { class: 'mini-select history-select', 'aria-label': '历史数据属性' },
+    candidates.map((prop) =>
+      el(
+        'option',
+        { value: prop.name },
+        `${zhLabel(prop)}${unitFor(prop.name) ? ` (${unitFor(prop.name)})` : ''}`,
+      ),
+    ),
+  );
+
+  const rangeBox = el('div', { class: 'history-ranges' });
+  const rangeButtons = new Map();
+  const setRange = (next) => {
+    range = next;
+    for (const [key, button] of rangeButtons) {
+      button.classList.toggle('active', key === range.key);
+    }
+    loaded = true;
+    load();
+  };
+  for (const item of HISTORY_RANGES) {
+    const button = el(
+      'button',
+      {
+        class: `seg${item.key === range.key ? ' active' : ''}`,
+        type: 'button',
+        onclick: () => setRange(item),
+      },
+      item.label,
+    );
+    rangeButtons.set(item.key, button);
+    rangeBox.append(button);
+  }
+
+  const toolbar = el(
+    'div',
+    { class: 'history-toolbar' },
+    el('label', { class: 'history-field' }, el('span', {}, '属性'), select),
+    rangeBox,
+  );
+  const chart = el('div', { class: 'history-chart' });
+  const note = el(
+    'div',
+    { class: 'history-note' },
+    '数据来自米家统计接口；仅部分设备与属性开放历史统计。',
+  );
+  const body = el('div', { class: 'history-body' }, toolbar, chart, note);
+  const details = el(
+    'details',
+    { class: 'history' },
+    el(
+      'summary',
+      {},
+      icon('chart'),
+      '历史数据',
+      summaryNote,
+    ),
+    body,
+  );
+
+  async function load() {
+    const seq = ++request;
+    const prop = candidates.find((item) => item.name === select.value) || candidates[0];
+    const params = new URLSearchParams({
+      prop: prop.name,
+      type: range.type,
+      days: String(range.days),
+      limit: String(range.limit),
+    });
+    if (prop.method) {
+      params.set('key', `prop.${prop.method.siid}.${prop.method.piid}`);
+    }
+
+    chart.replaceChildren(el('div', { class: 'history-empty' }, '加载中…'));
+    try {
+      const data = await api(
+        `/api/devices/${encodeURIComponent(device.did)}/stats?${params.toString()}`,
+      );
+      if (seq !== request || gen !== state.gen) return;
+      renderHistoryChart(chart, data.points || [], prop, range);
+      summaryNote.textContent = `${range.label} · ${data.count ?? 0} 个数据点`;
+      note.textContent = `键 ${data.key} · 类型 ${data.type}${data.count <= 1 ? ' · 该时间段数据较少' : ''}`;
+    } catch (error) {
+      if (seq !== request || gen !== state.gen) return;
+      chart.replaceChildren(
+        el('div', { class: 'history-empty error' }, '该属性暂不支持历史统计'),
+      );
+      summaryNote.textContent = `${range.label} · 不可用`;
+      note.textContent = error.message;
+    }
+  }
+
+  select.addEventListener('change', () => {
+    loaded = true;
+    load();
+  });
+  details.addEventListener('toggle', () => {
+    if (details.open && !loaded) {
+      loaded = true;
+      load();
+    }
+  });
+  return details;
 }
 
 function propList(device, list) {

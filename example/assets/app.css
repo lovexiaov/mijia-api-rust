@@ -775,6 +775,70 @@ input[type="range"].range.vol::-moz-range-thumb { border-color: #1677ff; }
 .advanced summary .summary-count { margin-left: auto; font-size: 11px; }
 .advanced .prop-list { border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
 
+/* ---------- history ---------- */
+.history {
+  margin: 22px 0;
+  background: var(--surface);
+  border: 1px solid rgba(17, 24, 39, 0.045);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+}
+.history summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.history summary::-webkit-details-marker { display: none; }
+.history summary .icon { width: 15px; height: 15px; transition: transform 0.2s; }
+.history[open] summary .icon { transform: rotate(180deg); }
+.history summary .summary-count { margin-left: auto; font-size: 11px; }
+.history-body { border-top: 1px solid var(--line); padding: 14px 16px 16px; }
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.history-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.history-select { max-width: 230px; }
+.history-ranges { display: flex; gap: 4px; }
+.history-ranges .seg { padding: 7px 11px; font-size: 12px; }
+.history-chart {
+  margin-top: 14px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(22, 119, 255, 0.05), rgba(22, 119, 255, 0.015));
+}
+.history-svg { display: block; width: 100%; height: auto; }
+.history-grid { stroke: rgba(17, 24, 39, 0.09); stroke-dasharray: 3 5; }
+.history-axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.history-area { fill: url(#history-fill); }
+.history-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.history-dot { fill: var(--accent); stroke: #fff; stroke-width: 2; }
+.history-empty {
+  display: grid;
+  place-items: center;
+  min-height: 200px;
+  padding: 20px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+.history-empty.error { color: var(--bad); }
+.history-note { margin-top: 10px; font-size: 11px; color: var(--muted); word-break: break-all; }
+
 /* ---------- states ---------- */
 .empty { display: grid; place-items: center; text-align: center; padding: 76px 20px; color: var(--muted); }
 .empty-icon {
