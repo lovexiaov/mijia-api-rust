@@ -1,0 +1,938 @@
+import {
+  KIND,
+  adjustProp,
+  el,
+  findPower,
+  formatValue,
+  getVal,
+  icon,
+  isTruthy,
+  labelOfItem,
+  runAction,
+  state,
+  toggleProp,
+  unitFor,
+  writeChoice,
+  writePropValue,
+  zhLabel,
+} from './core.js';
+
+export function makeHeroCtx(info) {
+  const map = new Map((info.properties || []).map((prop) => [prop.name, prop]));
+  const ctx = {
+    used: new Set(),
+    usedActions: new Set(),
+    prop: (name) => map.get(name) || null,
+    use: (...names) => {
+      for (const name of names) {
+        if (name && map.has(name)) ctx.used.add(name);
+      }
+    },
+  };
+  return ctx;
+}
+
+/** Hide alias actions that the hero's power control already performs. */
+function markToggleActions(ctx, info) {
+  for (const action of info.actions || []) {
+    if (['toggle', 'toggle-on', 'toggle-off'].includes(action.name)) {
+      ctx.usedActions.add(action.name);
+    }
+  }
+}
+
+function powerHead(device, prop, options = {}) {
+  const orb = prop
+    ? el(
+        'button',
+        {
+          class: 'orb',
+          type: 'button',
+          title: '开关',
+          dataset: { paintPower: prop.name },
+          onclick: () => toggleProp(device, prop.name),
+        },
+        icon('power'),
+      )
+    : el('span', { class: 'orb' }, icon(options.iconName || 'power'));
+
+  const status = prop
+    ? el(
+        'div',
+        {
+          class: 'hero-state',
+          dataset: {
+            boolLabel: prop.name,
+            on: options.on || '已开启',
+            off: options.off || '已关闭',
+          },
+        },
+        '—',
+      )
+    : el('div', { class: 'hero-state' }, options.title || '');
+
+  const hint = el('div', { class: 'hero-hint' }, options.hint || '');
+  return el('div', { class: 'hero-power' }, orb, el('div', { class: 'orb-text' }, status, hint));
+}
+
+function controlRow(label, content) {
+  const row = el('div', { class: 'control-row' });
+  if (label) row.append(el('span', { class: 'control-label' }, label));
+  row.append(content);
+  return row;
+}
+
+function metricBlock(name, prop, label, unit) {
+  return el(
+    'div',
+    { class: 'metric' },
+    el(
+      'div',
+      { class: 'metric-value' },
+      el('span', { dataset: { value: name } }, '—'),
+      unit ? el('span', { class: 'unit' }, unit) : null,
+    ),
+    el('div', { class: 'metric-label' }, label || zhLabel(prop)),
+  );
+}
+
+function statBlock(name, prop, label, unit) {
+  const suffix = unit ?? unitFor(name);
+  return el(
+    'div',
+    { class: 'stat' },
+    el(
+      'div',
+      { class: 'stat-value' },
+      el('span', { dataset: { value: name } }, '—'),
+      suffix ? el('span', { class: 'unit' }, suffix) : null,
+    ),
+    el('div', { class: 'stat-label' }, label || zhLabel(prop)),
+  );
+}
+
+function segmented(device, prop) {
+  const row = el('div', { class: 'segmented' });
+  for (const item of prop.value_list || []) {
+    row.append(
+      el(
+        'button',
+        {
+          class: 'seg',
+          type: 'button',
+          dataset: { choiceFor: prop.name, choiceValue: String(item.value) },
+          onclick: () => writeChoice(device, prop.name, item.value),
+        },
+        labelOfItem(item),
+      ),
+    );
+  }
+  return row;
+}
+
+function toggleChip(device, prop, label, iconName) {
+  return el(
+    'button',
+    {
+      class: 'chip-toggle',
+      type: 'button',
+      dataset: { activeFor: prop.name },
+      onclick: () => toggleProp(device, prop.name),
+    },
+    iconName ? icon(iconName) : null,
+    label,
+  );
+}
+
+function valueStepper(device, prop, step, unit) {
+  return el(
+    'div',
+    { class: 'stepper' },
+    el(
+      'button',
+      { class: 'stepper-btn', type: 'button', title: '减少', onclick: () => adjustProp(device, prop.name, -step) },
+      icon('minus'),
+    ),
+    el(
+      'div',
+      { class: 'stepper-value' },
+      el('span', { dataset: { value: prop.name } }, '—'),
+      el('span', { class: 'unit' }, unit),
+    ),
+    el(
+      'button',
+      { class: 'stepper-btn', type: 'button', title: '增加', onclick: () => adjustProp(device, prop.name, step) },
+      icon('plus'),
+    ),
+  );
+}
+
+function rangeBlock(device, prop, options = {}) {
+  const range = prop.range || [];
+  const min = range[0] ?? 0;
+  const max = range[1] ?? 100;
+  const step = range[2] ?? 1;
+  const unit = options.unit || '';
+  const current = getVal(device.did, prop.name);
+
+  const value = el(
+    'span',
+    { class: 'value', dataset: { value: prop.name } },
+    current === undefined ? '—' : formatValue(prop.name, current, prop),
+  );
+  const input = el('input', {
+    type: 'range',
+    class: `range ${options.cls || ''}`.trim(),
+    min,
+    max,
+    step,
+    dataset: { sync: prop.name },
+  });
+  input.value =
+    current === undefined
+      ? Math.round((min + max) / 2 / step) * step
+      : current;
+
+  input.addEventListener('input', () => {
+    value.textContent = formatValue(prop.name, Number(input.value), prop);
+  });
+  input.addEventListener('change', () => writePropValue(device, prop.name, Number(input.value)));
+
+  const block = el(
+    'div',
+    { class: 'slider-block' },
+    el(
+      'div',
+      { class: 'slider-head' },
+      el('span', {}, options.label || zhLabel(prop)),
+      el('span', {}, value, unit ? el('span', { class: 'unit' }, unit) : null),
+    ),
+    input,
+    el(
+      'div',
+      { class: 'slider-scale' },
+      el('span', {}, `${min}${unit}`),
+      el('span', {}, `${max}${unit}`),
+    ),
+  );
+
+  if (options.presets) {
+    const presets = el('div', { class: 'presets' });
+    for (const [presetValue, label] of options.presets) {
+      if (presetValue < min || presetValue > max) continue;
+      presets.append(
+        el(
+          'button',
+          {
+            class: 'preset',
+            type: 'button',
+            onclick: () => writePropValue(device, prop.name, presetValue),
+          },
+          label,
+        ),
+      );
+    }
+    block.append(presets);
+  }
+
+  return block;
+}
+
+function heroAction(device, def, label, iconName, refresh = [], cls = '') {
+  return el(
+    'button',
+    {
+      class: `action-btn ${cls}`.trim(),
+      type: 'button',
+      onclick: () => runAction(device, def.name, { refresh }),
+    },
+    icon(iconName),
+    label,
+  );
+}
+
+function roundAction(device, def, iconName, refresh, primary = false) {
+  return el(
+    'button',
+    {
+      class: `round-btn ${primary ? 'primary' : ''}`.trim(),
+      type: 'button',
+      title: def.description || def.name,
+      onclick: () => runAction(device, def.name, { refresh }),
+    },
+    icon(iconName),
+  );
+}
+
+function updateComfort(device) {
+  const node = document.querySelector('[data-comfort]');
+  if (!node) return;
+  const temp = Number(getVal(device.did, 'temperature'));
+  const humidity = Number(getVal(device.did, 'relative-humidity'));
+  if (!Number.isFinite(temp) && !Number.isFinite(humidity)) {
+    node.textContent = '体感 · 等待数据';
+    return;
+  }
+  let label = '舒适';
+  if (Number.isFinite(humidity) && humidity < 35) label = '偏干';
+  else if (Number.isFinite(humidity) && humidity > 70) label = '偏湿';
+  else if (Number.isFinite(temp) && temp < 18) label = '偏凉';
+  else if (Number.isFinite(temp) && temp > 28) label = '偏热';
+  node.textContent = `体感 · ${label}`;
+}
+
+export function heroLight(device, info, ctx) {
+  const on = ctx.prop('on') || findPower(info);
+  const brightness = ctx.prop('brightness');
+  const colorTemp = ctx.prop('color-temperature');
+  ctx.use(on && on.name, 'brightness', 'color-temperature');
+  markToggleActions(ctx, info);
+
+  const hint = brightness
+    ? el(
+        'span',
+        {},
+        '亮度 ',
+        el('span', { dataset: { value: 'brightness' } }, '—'),
+        el('span', { class: 'unit' }, '%'),
+      )
+    : '轻触开关';
+
+  const hero = el('section', {
+    class: 'hero hero-light',
+    dataset: on ? { powerHero: on.name } : {},
+  });
+  hero.append(
+    powerHead(device, on, { on: '已开启', off: '已关闭', hint, iconName: 'light' }),
+  );
+  if (brightness) {
+    hero.append(rangeBlock(device, brightness, { label: '亮度', unit: '%' }));
+  }
+  if (colorTemp) {
+    hero.append(
+      rangeBlock(device, colorTemp, {
+        label: '色温',
+        unit: 'K',
+        cls: 'ct',
+        presets: [
+          [3000, '暖光'],
+          [4000, '自然'],
+          [6000, '白光'],
+        ],
+      }),
+    );
+  }
+  return hero;
+}
+
+export function heroSensor(device, info, ctx) {
+  const temp = ctx.prop('temperature');
+  const humidity = ctx.prop('relative-humidity');
+  const battery = ctx.prop('battery-level');
+  ctx.use('temperature', 'relative-humidity', 'battery-level');
+  state.heroRefresh = () => updateComfort(device);
+
+  const hero = el('section', { class: 'hero hero-sensor' });
+  const grid = el('div', { class: 'metric-grid' });
+  if (temp) grid.append(metricBlock('temperature', temp, '温度', '°C'));
+  if (humidity) grid.append(metricBlock('relative-humidity', humidity, '湿度', '%'));
+  hero.append(grid);
+
+  const extra = el('div', { class: 'hero-extra' });
+  if (battery) {
+    extra.append(
+      el(
+        'span',
+        { class: 'chip' },
+        icon('battery'),
+        '电量 ',
+        el('b', { dataset: { value: 'battery-level' } }, '—'),
+        el('span', { class: 'unit' }, '%'),
+      ),
+    );
+  }
+  extra.append(el('span', { class: 'chip', dataset: { comfort: '' } }, '体感 · —'));
+  hero.append(extra);
+  return hero;
+}
+
+export function heroAirConditioner(device, info, ctx) {
+  const power = findPower(info);
+  const mode = ctx.prop('mode');
+  const target = ctx.prop('target-temperature');
+  const fan = ctx.prop('fan-level');
+  const swing = ctx.prop('vertical-swing');
+  const eco = ctx.prop('eco');
+  const sleep = ctx.prop('sleep-mode');
+  const ambientTemp = ctx.prop('temperature');
+  const ambientHumidity = ctx.prop('relative-humidity');
+
+  ctx.use(
+    power && power.name,
+    'mode',
+    'target-temperature',
+    'fan-level',
+    'vertical-swing',
+    'eco',
+    'sleep-mode',
+    'temperature',
+    'relative-humidity',
+  );
+
+  const hint = el(
+    'span',
+    {},
+    el('span', { dataset: { value: 'mode' } }, '—'),
+    ' · 目标 ',
+    el('span', { dataset: { value: 'target-temperature' } }, '—'),
+    el('span', { class: 'unit' }, '°C'),
+  );
+
+  const hero = el('section', {
+    class: 'hero hero-air-conditioner',
+    dataset: power ? { powerHero: power.name } : {},
+  });
+  hero.append(powerHead(device, power, { on: '运行中', off: '已关闭', hint, iconName: 'snowflake' }));
+
+  if (target) {
+    const step = (target.range && target.range[2]) || 0.5;
+    hero.append(valueStepper(device, target, step, '°C'));
+  }
+  if (mode && mode.value_list) hero.append(controlRow('模式', segmented(device, mode)));
+  if (fan && fan.value_list) hero.append(controlRow('风速', segmented(device, fan)));
+
+  const toggles = el('div', { class: 'control-row' });
+  if (swing) toggles.append(toggleChip(device, swing, '扫风', 'fan'));
+  if (eco) toggles.append(toggleChip(device, eco, '节能', 'bolt'));
+  if (sleep) toggles.append(toggleChip(device, sleep, '睡眠', 'moon'));
+  if (toggles.childElementCount) hero.append(toggles);
+
+  const stats = el('div', { class: 'stats' });
+  if (ambientTemp) stats.append(statBlock('temperature', ambientTemp, '室内温度', '°C'));
+  if (ambientHumidity) stats.append(statBlock('relative-humidity', ambientHumidity, '室内湿度', '%'));
+  if (stats.childElementCount) hero.append(stats);
+  return hero;
+}
+
+export function heroPlug(device, info, ctx) {
+  const power = findPower(info);
+  const names = ['electric-power', 'voltage', 'electric-current', 'temperature', 'power-consumption'];
+  const statsProps = names.map((name) => ctx.prop(name)).filter(Boolean);
+  ctx.use(power && power.name, ...statsProps.map((prop) => prop.name));
+  markToggleActions(ctx, info);
+
+  const hero = el('section', {
+    class: 'hero hero-plug',
+    dataset: power ? { powerHero: power.name } : {},
+  });
+  hero.append(
+    powerHead(device, power, {
+      on: '通电中',
+      off: '已断电',
+      hint: '电源通断与用电统计',
+      iconName: 'plug',
+    }),
+  );
+
+  const stats = el('div', { class: 'stats' });
+  for (const prop of statsProps) {
+    stats.append(statBlock(prop.name, prop, zhLabel(prop), unitFor(prop.name)));
+  }
+  if (stats.childElementCount) hero.append(stats);
+  return hero;
+}
+
+export function heroSwitch(device, info, ctx) {
+  const power = findPower(info);
+  const indicator = ctx.prop('indicator-light');
+  ctx.use(power && power.name, 'indicator-light');
+  markToggleActions(ctx, info);
+
+  const hero = el('section', {
+    class: 'hero hero-switch',
+    dataset: power ? { powerHero: power.name } : {},
+  });
+  hero.append(
+    powerHead(device, power, {
+      on: '已开启',
+      off: '已关闭',
+      hint: '墙面开关 · 轻触切换',
+      iconName: 'toggle',
+    }),
+  );
+  if (indicator && indicator.value_list) {
+    hero.append(controlRow('指示灯', segmented(device, indicator)));
+  }
+  return hero;
+}
+
+export function heroHood(device, info, ctx) {
+  const power = ctx.prop('on-2') || findPower(info);
+  const fan = ctx.prop('fan-level');
+  const delay = ctx.prop('off-delay-time');
+  ctx.use(power && power.name, 'fan-level', 'off-delay-time');
+  markToggleActions(ctx, info);
+
+  const hero = el('section', {
+    class: 'hero hero-hood',
+    dataset: power ? { powerHero: power.name } : {},
+  });
+  hero.append(
+    powerHead(device, power, {
+      on: '运行中',
+      off: '已关闭',
+      hint: '厨房排烟',
+      iconName: 'fan',
+    }),
+  );
+  if (fan && fan.value_list) hero.append(controlRow('风速', segmented(device, fan)));
+
+  if (delay) {
+    const stats = el('div', { class: 'stats' });
+    stats.append(statBlock('off-delay-time', delay, '延时关机', '分'));
+    hero.append(stats);
+  }
+  return hero;
+}
+
+export function heroAirFryer(device, info, ctx) {
+  const status = ctx.prop('status');
+  const targetTemp = ctx.prop('target-temperature');
+  const targetTime = ctx.prop('target-time');
+  const leftTime = ctx.prop('left-time');
+  const fault = ctx.prop('fault');
+  ctx.use('status', 'target-temperature', 'target-time', 'left-time', 'fault');
+
+  const hero = el('section', { class: 'hero hero-air-fryer' });
+  const orb = el('span', { class: 'orb' }, icon('fryer'));
+  const hintNode = el(
+    'div',
+    { class: 'hero-hint' },
+    leftTime ? '烹饪进行中' : '设置温度与时间后开始',
+  );
+  hero.append(
+    el(
+      'div',
+      { class: 'hero-power' },
+      orb,
+      el(
+        'div',
+        { class: 'orb-text' },
+        status
+          ? el('div', { class: 'hero-state', dataset: { value: 'status' } }, '—')
+          : el('div', { class: 'hero-state' }, '空气炸锅'),
+        hintNode,
+      ),
+    ),
+  );
+
+  if (targetTemp) hero.append(valueStepper(device, targetTemp, 5, '°C'));
+  if (targetTime) hero.append(valueStepper(device, targetTime, 5, '分'));
+
+  const actions = el('div', { class: 'control-row' });
+  const allActions = info.actions || [];
+  for (const action of allActions) {
+    if (action.name.startsWith('start-cook')) ctx.usedActions.add(action.name);
+  }
+  const start = allActions.find((action) => action.name.startsWith('start-cook'));
+  let startBtn = null;
+  if (start) {
+    startBtn = heroAction(device, start, '开始烹饪', 'play', ['status', 'left-time']);
+    actions.append(startBtn);
+  }
+  const pause = allActions.find((action) => action.name === 'pause');
+  let pauseBtn = null;
+  if (pause) {
+    ctx.usedActions.add(pause.name);
+    pauseBtn = heroAction(device, pause, '暂停', 'pause', ['status']);
+    actions.append(pauseBtn);
+  }
+  const resume = allActions.find((action) => action.name === 'resume-cook');
+  let resumeBtn = null;
+  if (resume) {
+    ctx.usedActions.add(resume.name);
+    resumeBtn = heroAction(device, resume, '继续', 'play', ['status']);
+    actions.append(resumeBtn);
+  }
+  const cancel = allActions.find((action) => action.name === 'cancel-cooking');
+  let cancelBtn = null;
+  if (cancel) {
+    ctx.usedActions.add(cancel.name);
+    cancelBtn = heroAction(device, cancel, '取消', 'power', ['status', 'left-time'], 'warn');
+    actions.append(cancelBtn);
+  }
+  if (actions.childElementCount) hero.append(actions);
+
+  // 0 关机 / 1 待机 / 2 暂停 / 3 预约中 / 4 烹饪中 / 5 预热中
+  const syncActions = () => {
+    const raw = getVal(device.did, 'status');
+    const value = raw === undefined ? 1 : Number(raw);
+    const idle = value === 0 || value === 1;
+    const paused = value === 2;
+    orb.classList.toggle('on', value >= 2);
+    if (idle) {
+      hintNode.textContent = '设置温度与时间后开始';
+    } else {
+      const left = getVal(device.did, 'left-time');
+      hintNode.textContent =
+        left === undefined
+          ? '烹饪进行中'
+          : `剩余 ${formatValue('left-time', left, leftTime)} 分`;
+    }
+    if (startBtn) startBtn.hidden = !idle;
+    if (pauseBtn) pauseBtn.hidden = idle || paused;
+    if (resumeBtn) resumeBtn.hidden = !paused;
+    if (cancelBtn) cancelBtn.hidden = idle;
+  };
+  syncActions();
+  state.heroRefresh = syncActions;
+
+  if (fault) {
+    hero.append(
+      el(
+        'div',
+        { class: 'hero-extra' },
+        el('span', { class: 'chip' }, '故障 ', el('b', { dataset: { value: 'fault' } }, '—')),
+      ),
+    );
+  }
+  return hero;
+}
+
+export function heroScale(device, info, ctx) {
+  const weight = ctx.prop('weight-result');
+  const status = ctx.prop('status');
+  const battery = ctx.prop('battery-status');
+  ctx.use('weight-result', 'status', 'battery-status');
+
+  const hero = el('section', { class: 'hero hero-scale' });
+  const stateNode = el('div', { class: 'hero-state' }, '等待称重');
+  hero.append(
+    el(
+      'div',
+      { class: 'hero-power' },
+      el('span', { class: 'orb on' }, icon('scale')),
+      el(
+        'div',
+        { class: 'orb-text' },
+        stateNode,
+        el('div', { class: 'hero-hint' }, '赤脚上秤，数据需在米家 App 中绑定'),
+      ),
+    ),
+  );
+
+  let metricGrid = null;
+  if (weight) {
+    metricGrid = el(
+      'div',
+      { class: 'metric-grid' },
+      el(
+        'div',
+        { class: 'metric' },
+        el(
+          'div',
+          { class: 'metric-value' },
+          el('span', { dataset: { value: 'weight-result' } }, '—'),
+          el('span', { class: 'unit' }, 'kg'),
+        ),
+        el('div', { class: 'metric-label' }, '体重'),
+      ),
+    );
+    hero.append(metricGrid);
+  }
+
+  const stats = el('div', { class: 'stats' });
+  const statusStat = status ? statBlock('status', status, '状态', '') : null;
+  const batteryStat = battery ? statBlock('battery-status', battery, '电量', '') : null;
+  if (statusStat) stats.append(statusStat);
+  if (batteryStat) stats.append(batteryStat);
+  if (stats.childElementCount) hero.append(stats);
+
+  // Keep the placeholder honest: a readable property may still return no value.
+  const syncScale = () => {
+    const value = getVal(device.did, 'weight-result');
+    const waiting = value === undefined || value === null;
+    stateNode.textContent = waiting ? '等待称重' : '称重结果';
+    if (metricGrid) metricGrid.hidden = waiting;
+    if (statusStat) statusStat.hidden = getVal(device.did, 'status') === undefined;
+    if (batteryStat) batteryStat.hidden = getVal(device.did, 'battery-status') === undefined;
+    stats.hidden = stats.children.length > 0 && [...stats.children].every((node) => node.hidden);
+  };
+  state.heroRefresh = syncScale;
+  syncScale();
+  return hero;
+}
+
+export function heroSpeaker(device, info, ctx) {
+  const power = findPower(info);
+  const volume = ctx.prop('volume');
+  const mute = ctx.prop('mute-2') || ctx.prop('mute-4');
+  const status = ctx.prop('status');
+  ctx.use(power && power.name, 'volume', 'mute', 'mute-2', 'mute-4', 'status', 'playing-state');
+
+  const hint = status
+    ? el('span', { dataset: { value: 'status' } }, '语音助手')
+    : '语音助手';
+
+  const hero = el('section', {
+    class: 'hero hero-speaker',
+    dataset: power ? { powerHero: power.name } : {},
+  });
+
+  const orb = power
+    ? el(
+        'button',
+        {
+          class: 'orb',
+          type: 'button',
+          title: '开关',
+          dataset: { paintPower: power.name },
+          onclick: () => toggleProp(device, power.name),
+        },
+        icon('speaker'),
+      )
+    : el('span', { class: 'orb' }, icon('speaker'));
+  const stateNode = power
+    ? el(
+        'div',
+        {
+          class: 'hero-state',
+          dataset: { boolLabel: power.name, on: '已开启', off: '待机' },
+        },
+        '—',
+      )
+    : el('div', { class: 'hero-state' }, '小爱音箱');
+  hero.append(
+    el(
+      'div',
+      { class: 'hero-power' },
+      orb,
+      el('div', { class: 'orb-text' }, stateNode, el('div', { class: 'hero-hint' }, hint)),
+    ),
+  );
+
+  // `playing-state` stays readable on accounts where `on`/`status` fail, so use
+  // it as a fallback for the power label and orb.
+  const syncSpeaker = () => {
+    const playingValue = getVal(device.did, 'playing-state');
+    const powerValue = power ? getVal(device.did, power.name) : undefined;
+    if (isTruthy(playingValue)) {
+      stateNode.textContent = '播放中';
+      orb.classList.add('on');
+    } else if (powerValue === undefined && playingValue !== undefined) {
+      stateNode.textContent = '待机';
+      orb.classList.remove('on');
+    }
+  };
+  state.heroRefresh = syncSpeaker;
+  syncSpeaker();
+
+  if (volume) hero.append(rangeBlock(device, volume, { label: '音量', unit: '%', cls: 'vol' }));
+  if (mute) hero.append(controlRow('', toggleChip(device, mute, '静音', 'volume')));
+
+  const transport = el('div', { class: 'transport' });
+  for (const [name, iconName, primary] of [
+    ['previous', 'prev', false],
+    ['play', 'play', true],
+    ['pause', 'pause', false],
+    ['next', 'next', false],
+  ]) {
+    const def = (info.actions || []).find((action) => action.name === name);
+    if (!def) continue;
+    ctx.usedActions.add(name);
+    transport.append(roundAction(device, def, iconName, ['status', 'playing-state'], primary));
+  }
+  if (transport.childElementCount) hero.append(transport);
+  return hero;
+}
+
+export function heroTv(device, info, ctx) {
+  const volume = ctx.prop('volume');
+  const mute = ctx.prop('mute');
+  const playing = ctx.prop('state-playing');
+  ctx.use('state-playing', 'volume', 'mute');
+  for (const name of ['turn-on', 'turn-off']) {
+    if ((info.actions || []).some((action) => action.name === name)) {
+      ctx.usedActions.add(name);
+    }
+  }
+
+  const hero = el('section', { class: 'hero hero-tv', dataset: { powerHero: 'state-playing' } });
+  const power = el(
+    'button',
+    {
+      class: 'orb',
+      type: 'button',
+      title: '开机 / 关机',
+      dataset: { paintPower: 'state-playing' },
+      onclick: async () => {
+        const isPlaying = isTruthy(getVal(device.did, 'state-playing'));
+        const name = isPlaying ? 'turn-off' : 'turn-on';
+        ctx.usedActions.add('turn-on');
+        ctx.usedActions.add('turn-off');
+        await runAction(device, name, { refresh: ['state-playing'] });
+      },
+    },
+    icon('power'),
+  );
+  hero.append(
+    el(
+      'div',
+      { class: 'hero-power' },
+      power,
+      el(
+        'div',
+        { class: 'orb-text' },
+        el(
+          'div',
+          {
+            class: 'hero-state',
+            dataset: { boolLabel: 'state-playing', on: '播放中', off: '待机' },
+          },
+          '—',
+        ),
+        el('div', { class: 'hero-hint' }, playing ? '电视遥控' : '电视遥控 · 点击开机'),
+      ),
+    ),
+  );
+
+  if (volume) hero.append(rangeBlock(device, volume, { label: '音量', unit: '%', cls: 'vol' }));
+  if (mute) hero.append(controlRow('', toggleChip(device, mute, '静音', 'volume')));
+
+  const pad = el('div', { class: 'remote-pad' });
+  for (const [name, iconName, area] of [
+    ['press-up', 'up', 'up'],
+    ['press-left', 'left', 'left'],
+    ['press-ok', 'ok', 'ok'],
+    ['press-right', 'right', 'right'],
+    ['press-down', 'down', 'down'],
+  ]) {
+    const def = (info.actions || []).find((action) => action.name === name);
+    if (!def) continue;
+    ctx.usedActions.add(name);
+    pad.append(
+      el(
+        'button',
+        {
+          class: `remote-btn ${area}`,
+          type: 'button',
+          title: def.description || name,
+          onclick: () => runAction(device, name, { refresh: ['state-playing'] }),
+        },
+        icon(iconName),
+      ),
+    );
+  }
+
+  const side = el('div', { class: 'remote-side' });
+  for (const [name, label, iconName] of [
+    ['press-home', '主页', 'home'],
+    ['press-menu', '菜单', 'menu'],
+    ['press-back', '返回', 'back'],
+  ]) {
+    const def = (info.actions || []).find((action) => action.name === name);
+    if (!def) continue;
+    ctx.usedActions.add(name);
+    side.append(heroAction(device, def, label, iconName, ['state-playing']));
+  }
+
+  if (pad.childElementCount || side.childElementCount) {
+    hero.append(el('div', { class: 'remote' }, pad, side));
+  }
+  return hero;
+}
+
+export function heroDoorbell(device, info, ctx) {
+  const motion = ctx.prop('motion-detection');
+  const night = ctx.prop('night-shot');
+  const eco = ctx.prop('eco');
+  ctx.use('motion-detection', 'night-shot', 'eco');
+
+  const hero = el('section', { class: 'hero hero-doorbell' });
+  const stateNode = el('div', { class: 'hero-state' }, '门口监控');
+  hero.append(
+    el(
+      'div',
+      { class: 'hero-power' },
+      el('span', { class: 'orb on' }, icon('bell')),
+      el(
+        'div',
+        { class: 'orb-text' },
+        stateNode,
+        el('div', { class: 'hero-hint' }, '移动侦测与夜视状态'),
+      ),
+    ),
+  );
+
+  const stats = el('div', { class: 'stats' });
+  let motionStat = null;
+  if (motion) {
+    motionStat = el(
+      'div',
+      { class: 'stat' },
+      el(
+        'div',
+        { class: 'stat-value', dataset: { boolLabel: 'motion-detection', on: '有人', off: '无人' } },
+        '—',
+      ),
+      el('div', { class: 'stat-label' }, '移动侦测'),
+    );
+    stats.append(motionStat);
+  }
+  const nightStat = night ? statBlock('night-shot', night, '夜视模式', '') : null;
+  const ecoStat = eco ? statBlock('eco', eco, '省电模式', '') : null;
+  if (nightStat) stats.append(nightStat);
+  if (ecoStat) stats.append(ecoStat);
+  if (stats.childElementCount) hero.append(stats);
+
+  // Most accounts do not return these properties; avoid a row of dashes.
+  const syncDoorbell = () => {
+    const motionValue = getVal(device.did, 'motion-detection');
+    if (motionValue === undefined) {
+      stateNode.textContent = '门口监控';
+    } else {
+      stateNode.textContent = isTruthy(motionValue) ? '检测到移动' : '守候中';
+    }
+    if (motionStat) motionStat.hidden = motionValue === undefined;
+    if (nightStat) nightStat.hidden = getVal(device.did, 'night-shot') === undefined;
+    if (ecoStat) ecoStat.hidden = getVal(device.did, 'eco') === undefined;
+    stats.hidden = [...stats.children].every((node) => node.hidden);
+  };
+  state.heroRefresh = syncDoorbell;
+  syncDoorbell();
+  return hero;
+}
+
+export function heroGeneric(device, info, ctx) {
+  const meta = KIND[device.kind] || KIND.generic;
+  return el(
+    'section',
+    { class: 'hero hero-generic' },
+    el(
+      'div',
+      { class: 'hero-power' },
+      el('span', { class: 'orb on' }, icon(meta.icon)),
+      el(
+        'div',
+        { class: 'orb-text' },
+        el('div', { class: 'hero-state' }, device.name || device.did),
+        el('div', { class: 'hero-hint' }, `${meta.blurb} · 暂无专用模板`),
+      ),
+    ),
+  );
+}
+
+export const HEROES = {
+  light: heroLight,
+  'climate-sensor': heroSensor,
+  'air-conditioner': heroAirConditioner,
+  plug: heroPlug,
+  switch: heroSwitch,
+  hood: heroHood,
+  'air-fryer': heroAirFryer,
+  scale: heroScale,
+  speaker: heroSpeaker,
+  tv: heroTv,
+  doorbell: heroDoorbell,
+  generic: heroGeneric,
+};

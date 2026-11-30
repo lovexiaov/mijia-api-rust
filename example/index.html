@@ -2,605 +2,79 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>米家控制台 · mijia-core</title>
-<style>
-  :root {
-    color-scheme: dark;
-    --bg: #0d1117;
-    --panel: #161b22;
-    --panel-2: #1c2430;
-    --line: #2d3748;
-    --text: #e6edf3;
-    --muted: #8b949e;
-    --accent: #58a6ff;
-    --good: #3fb950;
-    --bad: #f85149;
-    --warn: #d29922;
-    --radius: 10px;
-  }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; }
-  body {
-    margin: 0;
-    background: radial-gradient(1200px 600px at 20% -10%, #1b2a41 0%, var(--bg) 55%);
-    color: var(--text);
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 16px 24px;
-    border-bottom: 1px solid var(--line);
-    background: rgba(13, 17, 23, .75);
-    backdrop-filter: blur(8px);
-    position: sticky;
-    top: 0;
-    z-index: 10;
-  }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .logo {
-    width: 38px; height: 38px; border-radius: 11px;
-    display: grid; place-items: center;
-    background: linear-gradient(135deg, #58a6ff, #8b5cf6);
-    color: #fff; font-weight: 700; font-size: 18px;
-  }
-  h1 { margin: 0; font-size: 16px; letter-spacing: .2px; }
-  .health { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
-  .health.bad { color: var(--bad); }
-  main {
-    display: grid;
-    grid-template-columns: 340px minmax(0, 1fr);
-    gap: 0;
-    height: calc(100vh - 71px);
-  }
-  aside {
-    border-right: 1px solid var(--line);
-    padding: 16px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  input[type="search"], input[type="text"], input[type="number"], select {
-    width: 100%;
-    padding: 8px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--line);
-    background: var(--panel);
-    color: var(--text);
-    font: inherit;
-    outline: none;
-  }
-  input:focus, select:focus { border-color: var(--accent); }
-  .count { color: var(--muted); font-size: 12px; }
-  .devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .device {
-    display: flex; align-items: center; gap: 10px;
-    padding: 9px 10px; border-radius: 9px; cursor: pointer;
-    border: 1px solid transparent;
-  }
-  .device:hover { background: var(--panel); }
-  .device.active { background: var(--panel-2); border-color: #33507a; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-  .dot.on { background: var(--good); box-shadow: 0 0 6px rgba(63, 185, 80, .7); }
-  .device-text { min-width: 0; }
-  .device-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .device-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .scene-box { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
-  .scene-box h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; }
-  #scenes { display: flex; flex-wrap: wrap; gap: 6px; }
-  .panel { padding: 24px; overflow-y: auto; }
-  .empty { height: 100%; display: grid; place-content: center; text-align: center; color: var(--muted); }
-  .empty p { margin: 4px 0; }
-  .hint { color: var(--muted); font-size: 12px; }
-  .device-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-  .device-head h2 { margin: 0; font-size: 22px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .chip {
-    font-size: 11px; color: var(--muted);
-    border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px;
-  }
-  .chip.good { color: var(--good); border-color: rgba(63,185,80,.4); }
-  .quick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 18px 0 6px; }
-  .slider { display: flex; align-items: center; gap: 8px; background: var(--panel); padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); }
-  .slider input[type="range"] { width: 140px; accent-color: var(--accent); }
-  .slider-value { min-width: 26px; text-align: right; color: var(--accent); font-variant-numeric: tabular-nums; }
-  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); padding: 7px 12px; background: var(--panel); color: var(--text); }
-  button:hover { border-color: #4a5a72; }
-  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
-  button.primary:hover { background: #2f81f7; }
-  button.ghost { background: transparent; }
-  button.small { padding: 4px 9px; font-size: 12px; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .toolbar { display: flex; align-items: center; gap: 8px; margin: 18px 0 10px; }
-  .toolbar h3 { margin: 0; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
-  .props { display: flex; flex-direction: column; gap: 8px; }
-  .prop { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
-  .prop-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-  .prop-name { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
-  .badge { font-size: 10px; font-family: ui-monospace, monospace; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
-  .badge.rw { color: var(--accent); border-color: rgba(88,166,255,.35); }
-  .prop-desc { color: var(--muted); font-size: 12px; }
-  .prop-body { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-  .value {
-    min-width: 70px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--good);
-  }
-  .prop-body input[type="text"], .prop-body input[type="number"], .prop-body select { width: auto; min-width: 120px; padding: 4px 8px; }
-  .prop-body input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
-  .section { margin-top: 24px; }
-  .section h3 { margin: 0 0 10px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
-  .actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .toast {
-    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-    background: #1f6feb; color: #fff; padding: 10px 16px; border-radius: 9px;
-    box-shadow: 0 8px 30px rgba(0,0,0,.45); max-width: min(90vw, 560px); z-index: 50;
-  }
-  .toast.error { background: #b62324; }
-  @media (max-width: 780px) {
-    main { grid-template-columns: 1fr; height: auto; }
-    aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 45vh; }
-    .panel { padding: 16px; }
-  }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f6f9">
+<title>米家控制台</title>
+<link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-<header>
-  <div class="brand">
-    <span class="logo">米</span>
-    <div>
-      <h1>米家控制台</h1>
-      <p id="health" class="health">连接中…</p>
-    </div>
-  </div>
-  <button id="reload" class="ghost">刷新</button>
+<header class="appbar">
+  <a class="brand" href="#" id="brand" aria-label="返回设备列表">
+    <span class="brand-logo">米</span>
+    <span class="brand-text">
+      <strong>米家控制台</strong>
+      <span id="brand-sub">我的家</span>
+    </span>
+  </a>
+  <button class="sync-btn" id="sync" type="button" title="刷新设备状态">
+    <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+    <span id="sync-label">同步状态</span>
+  </button>
 </header>
 
-<main>
-  <aside>
-    <input id="search" type="search" placeholder="搜索设备 / 型号 / 房间" autocomplete="off">
-    <div id="count" class="count"></div>
-    <ul id="devices" class="devices"></ul>
-    <div class="scene-box">
-      <h2>场景</h2>
-      <div id="scenes"></div>
-    </div>
-  </aside>
-  <section id="panel" class="panel">
-    <div class="empty">
-      <p>从左侧选择设备</p>
-      <p class="hint">读取属性、写入属性、执行动作与场景</p>
-    </div>
-  </section>
-</main>
+<main id="view" aria-live="polite"></main>
 
-<div id="toast" class="toast" hidden></div>
+<footer class="foot">
+  <span id="health">mijia-core</span>
+  <span class="foot-dot">·</span>
+  <span>本地控制台，默认仅监听 127.0.0.1</span>
+</footer>
 
-<script>
-(() => {
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const state = { devices: [], selected: null, props: [], rows: {}, values: new Map(), scenes: [], gen: 0 };
+<div id="toast" class="toast" role="status" hidden></div>
 
-  function el(tag, props = {}, ...children) {
-    const node = document.createElement(tag);
-    for (const [key, value] of Object.entries(props)) {
-      if (value === undefined || value === null) continue;
-      if (key === 'class') node.className = value;
-      else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
-      else if (key === 'dataset') Object.assign(node.dataset, value);
-      else if (value === true) node.setAttribute(key, '');
-      else if (value !== false) node.setAttribute(key, value);
-    }
-    for (const child of children.flat(Infinity)) {
-      if (child === undefined || child === null || child === false) continue;
-      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-    }
-    return node;
-  }
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-light" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3z"/></symbol>
+  <symbol id="i-thermometer" viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 1 1 4 0v8.5a4 4 0 1 1-4 0z"/><path d="M12 9v6"/></symbol>
+  <symbol id="i-snowflake" viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M4.2 6.5 19.8 17.5"/><path d="M19.8 6.5 4.2 17.5"/><path d="m9 4 3 2 3-2"/><path d="m9 20 3-2 3 2"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M7 8h10v2a5 5 0 0 1-10 0z"/><path d="M12 15v7"/></symbol>
+  <symbol id="i-toggle" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="3"/></symbol>
+  <symbol id="i-fan" viewBox="0 0 24 24"><path d="M12 12c0-4 1.5-6 4-6 2.8 0 3.2 5.5-4 6z"/><path d="M12 12c-4 0-6-1.5-6-4 0-2.8 5.5-3.2 6 4z"/><path d="M12 12c4 0 6 1.5 6 4 0 2.8-5.5 3.2-6-4z"/><path d="M12 12c0 4-1.5 6-4 6-2.8 0-3.2-5.5 4-6z"/><circle cx="12" cy="12" r="1.5"/></symbol>
+  <symbol id="i-fryer" viewBox="0 0 24 24"><path d="M5 9h14"/><path d="M6 9l1 9a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-9"/><path d="M7 9V7a5 5 0 0 1 10 0v2"/><path d="M9 13h6"/></symbol>
+  <symbol id="i-scale" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M8 10a4 4 0 1 1 8 0"/><path d="m12 10 2.5-2"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="4"/><circle cx="12" cy="15" r="3"/><circle cx="12" cy="7" r="1"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 4 12 8-12 8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 4v16M15 4v16"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5 9 12l10 7z"/><path d="M5 5v14"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z"/><path d="M19 5v14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-9"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></symbol>
+  <symbol id="i-motion" viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 11-13h-7z"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 2s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 10v4"/><path d="M5 10v4"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7h.01"/></symbol>
+</svg>
 
-  const pretty = (value) => typeof value === 'string' ? value : JSON.stringify(value);
-
-  let toastTimer;
-  function toast(message, error = false) {
-    const box = $('#toast');
-    box.textContent = message;
-    box.classList.toggle('error', error);
-    box.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { box.hidden = true; }, 3800);
-  }
-
-  async function api(path, options = {}) {
-    const res = await fetch(path, {
-      ...options,
-      headers: { 'content-type': 'application/json', ...(options.headers || {}) },
-    });
-    const text = await res.text();
-    let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
-    if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
-    return data;
-  }
-
-  async function loadHealth() {
-    const box = $('#health');
-    try {
-      const h = await api('/api/health');
-      box.textContent = `ABI v${h.abi} · ${h.version} · ${h.available ? '凭证可用' : '凭证不可用'}`;
-      box.classList.toggle('bad', !h.available);
-      if (!h.available) box.title = 'auth.json 缺少登录字段，请先运行 Python CLI 的 login';
-      else box.removeAttribute('title');
-    } catch (e) {
-      box.textContent = `核心不可用: ${e.message}`;
-      box.classList.add('bad');
-    }
-  }
-
-  async function loadDevices() {
-    try {
-      state.devices = await api('/api/devices');
-      renderDevices();
-    } catch (e) {
-      toast(`设备列表失败: ${e.message}`, true);
-    }
-  }
-
-  async function loadScenes() {
-    try {
-      state.scenes = await api('/api/scenes');
-      renderScenes();
-    } catch (e) {
-      state.scenes = [];
-      renderScenes();
-      toast(`场景列表失败: ${e.message}`, true);
-    }
-  }
-
-  function renderDevices() {
-    const q = $('#search').value.trim().toLowerCase();
-    const list = $('#devices');
-    list.replaceChildren();
-    const filtered = state.devices.filter((d) => {
-      if (!q) return true;
-      return [d.name, d.model, d.room, d.home].filter(Boolean).join(' ').toLowerCase().includes(q);
-    });
-    $('#count').textContent = `${filtered.length} / ${state.devices.length} 台设备`;
-
-    for (const d of filtered) {
-      const active = state.selected && state.selected.did === d.did;
-      list.append(el('li', {
-        class: 'device' + (active ? ' active' : ''),
-        onclick: () => selectDevice(d),
-      },
-        el('span', { class: 'dot' + (d.online ? ' on' : '') }),
-        el('div', { class: 'device-text' },
-          el('div', { class: 'device-name' }, d.name || d.did),
-          el('div', { class: 'device-meta' }, [d.room, d.model].filter(Boolean).join(' · ') || '—')),
-      ));
-    }
-  }
-
-  function renderScenes() {
-    const box = $('#scenes');
-    box.replaceChildren();
-    if (!state.scenes.length) {
-      box.append(el('span', { class: 'hint' }, '没有场景'));
-      return;
-    }
-    for (const scene of state.scenes) {
-      box.append(el('button', {
-        class: 'ghost small',
-        onclick: () => runScene(scene),
-      }, scene.name || scene.scene_id));
-    }
-  }
-
-  async function selectDevice(device) {
-    state.selected = device;
-    state.props = [];
-    state.rows = {};
-    const gen = ++state.gen;
-    renderDevices();
-
-    const panel = $('#panel');
-    panel.replaceChildren(el('div', { class: 'empty' },
-      el('p', {}, device.name || device.did),
-      el('p', { class: 'hint' }, '正在读取设备规格…')));
-
-    try {
-      const info = await api(`/api/devices/${encodeURIComponent(device.did)}`);
-      if (gen !== state.gen) return;
-      state.props = info.properties || [];
-      renderPanel(device, info);
-      autoRead(device.did, gen);
-    } catch (e) {
-      if (gen !== state.gen) return;
-      panel.replaceChildren(el('div', { class: 'empty' },
-        el('p', {}, '读取设备失败'),
-        el('p', { class: 'hint' }, e.message)));
-    }
-  }
-
-  function renderPanel(device, info) {
-    state.rows = {};
-    const chips = el('div', { class: 'chips' },
-      el('span', { class: 'chip' + (device.online ? ' good' : '') }, device.online ? '在线' : '离线'),
-      el('span', { class: 'chip' }, device.model || '未知型号'),
-      el('span', { class: 'chip' }, [device.home, device.room].filter(Boolean).join(' / ') || '未知位置'),
-      el('span', { class: 'chip' }, device.did),
-    );
-
-    const panel = $('#panel');
-    const toolbar = el('div', { class: 'toolbar' },
-      el('h3', {}, `属性 · ${state.props.length}`),
-      el('button', {
-        class: 'ghost small',
-        onclick: () => readWritable(device.did),
-      }, '读取可写属性'),
-    );
-
-    const box = el('div', { class: 'props' });
-    for (const prop of state.props) {
-      const row = { prop };
-      const valueEl = el('span', { class: 'value' }, '—');
-      row.valueEl = valueEl;
-
-      const body = el('div', { class: 'prop-body' }, valueEl);
-      if ((prop.rw || '').includes('r')) {
-        row.readBtn = el('button', {
-          class: 'ghost small',
-          onclick: () => readProp(device.did, prop, row),
-        }, '读');
-        body.append(row.readBtn);
-      }
-      if ((prop.rw || '').includes('w')) {
-        const control = buildControl(prop, row);
-        if (control) body.append(control);
-        row.writeBtn = el('button', {
-          class: 'primary small',
-          onclick: () => writeProp(device.did, prop, row),
-        }, '写');
-        body.append(row.writeBtn);
-      }
-
-      state.rows[prop.name] = row;
-      box.append(el('div', { class: 'prop' },
-        el('div', { class: 'prop-head' },
-          el('span', { class: 'prop-name' }, prop.name),
-          el('span', { class: 'badge rw' }, prop.rw || '—'),
-          el('span', { class: 'badge' }, prop.type || '?'),
-          el('span', { class: 'prop-desc' }, prop.description || ''),
-        ),
-        body,
-      ));
-    }
-
-    const quick = buildQuick(device);
-    const head = el('div', { class: 'device-head' },
-      el('div', {}, el('h2', {}, device.name || device.did), chips),
-      el('div', { class: 'hint' }, info.spec_type || ''));
-
-    panel.replaceChildren(head);
-    if (quick) panel.append(quick);
-    panel.append(toolbar, box);
-
-    if ((info.actions || []).length) {
-      const actions = el('div', { class: 'actions' });
-      for (const action of info.actions) {
-        actions.append(el('button', {
-          class: 'ghost small',
-          title: action.description || '',
-          onclick: () => runAction(device.did, action.name),
-        }, action.name));
-      }
-      panel.append(el('section', { class: 'section' },
-        el('h3', {}, '动作'), actions));
-    }
-  }
-
-  function buildQuick(device) {
-    const on = state.props.find((p) => p.name === 'on');
-    const brightness = state.props.find((p) => p.name === 'brightness');
-    if ((!on || !(on.rw || '').includes('w')) && (!brightness || !(brightness.rw || '').includes('w'))) {
-      return null;
-    }
-
-    const quick = el('div', { class: 'quick' });
-    if (on && (on.rw || '').includes('w')) {
-      quick.append(
-        el('button', { class: 'primary', onclick: () => writeRaw(device.did, 'on', true) }, '开灯'),
-        el('button', { class: 'ghost', onclick: () => writeRaw(device.did, 'on', false) }, '关灯'),
-      );
-    }
-    if (brightness && (brightness.rw || '').includes('w')) {
-      const range = Array.isArray(brightness.range) ? brightness.range : [1, 100, 1];
-      const min = range[0] ?? 1;
-      const max = range[1] ?? 100;
-      const step = range[2] ?? 1;
-      const current = state.values.get(brightness.name);
-      const label = el('span', { class: 'slider-value' }, current ?? '—');
-      const input = el('input', {
-        type: 'range', min, max, step,
-        value: typeof current === 'number' ? current : Math.round((min + max) / 2),
-      });
-      const row = state.rows[brightness.name];
-      if (row) row.slider = { input, label };
-      input.addEventListener('input', () => { label.textContent = input.value; });
-      input.addEventListener('change', () => {
-        writeRaw(device.did, 'brightness', Number(input.value));
-      });
-      quick.append(el('label', { class: 'slider' }, el('span', {}, '亮度'), input, label));
-    }
-    return quick;
-  }
-
-  function buildControl(prop, row) {
-    const type = prop.type || '';
-    let input;
-
-    if (type === 'bool') {
-      input = el('input', { type: 'checkbox' });
-      row.sync = (value) => { input.checked = value === true || value === 1 || value === 'true'; };
-    } else if (Array.isArray(prop.value_list) && prop.value_list.length) {
-      input = el('select', {});
-      for (const item of prop.value_list) {
-        const text = item.desc_zh_cn || item.description || String(item.value);
-        input.append(el('option', { value: String(item.value) }, `${text} (${item.value})`));
-      }
-      row.sync = (value) => {
-        const found = prop.value_list.find((item) => String(item.value) === String(value));
-        if (found) input.value = String(found.value);
-      };
-    } else if (type === 'uint' || type === 'int') {
-      const range = Array.isArray(prop.range) ? prop.range : [];
-      input = el('input', {
-        type: 'number',
-        min: range[0] ?? undefined,
-        max: range[1] ?? undefined,
-        step: range[2] ?? 1,
-      });
-      row.sync = (value) => { input.value = value ?? ''; };
-    } else {
-      input = el('input', { type: 'text', placeholder: 'value' });
-      row.sync = (value) => { input.value = value ?? ''; };
-    }
-
-    row.input = input;
-    return input;
-  }
-
-  function readControl(prop, row) {
-    if (!row.input) return null;
-    const type = prop.type || '';
-    if (type === 'bool') return row.input.checked;
-    if (type === 'uint' || type === 'int') {
-      return row.input.value === '' ? null : Number(row.input.value);
-    }
-    if (Array.isArray(prop.value_list) && prop.value_list.length) {
-      const found = prop.value_list.find((item) => String(item.value) === row.input.value);
-      return found ? found.value : row.input.value;
-    }
-    return row.input.value;
-  }
-
-  async function readProp(did, prop, row) {
-    if (!row) return;
-    const previous = row.valueEl.textContent;
-    row.valueEl.textContent = '…';
-    if (row.readBtn) row.readBtn.disabled = true;
-    try {
-      const result = await api(`/api/devices/${encodeURIComponent(did)}/props/${encodeURIComponent(prop.name)}`);
-      if (!state.selected || state.selected.did !== did) return;
-      state.values.set(prop.name, result.value);
-      row.valueEl.textContent = pretty(result.value);
-      if (row.sync) row.sync(result.value);
-      if (row.slider) {
-        row.slider.label.textContent = result.value;
-        if (typeof result.value === 'number') row.slider.input.value = result.value;
-      }
-    } catch (e) {
-      row.valueEl.textContent = previous;
-      toast(`${prop.name}: ${e.message}`, true);
-    } finally {
-      if (row.readBtn) row.readBtn.disabled = false;
-    }
-  }
-
-  async function readWritable(did) {
-    const targets = state.props.filter((p) => (p.rw || '').includes('w') && (p.rw || '').includes('r'));
-    if (!targets.length) {
-      toast('没有可读写的属性');
-      return;
-    }
-    toast(`依次读取 ${targets.length} 个可写属性…`);
-    for (const prop of targets) {
-      if (!state.selected || state.selected.did !== did) return;
-      await readProp(did, prop, state.rows[prop.name]);
-    }
-  }
-
-  async function writeProp(did, prop, row) {
-    const value = readControl(prop, row);
-    if (value === null || value === undefined || value === '') {
-      toast('请先填写值', true);
-      return;
-    }
-    await writeRaw(did, prop.name, value, row);
-  }
-
-  async function writeRaw(did, name, value, row) {
-    if (row && row.writeBtn) row.writeBtn.disabled = true;
-    try {
-      const result = await api(`/api/devices/${encodeURIComponent(did)}/props/${encodeURIComponent(name)}`, {
-        method: 'PUT',
-        body: JSON.stringify({ value }),
-      });
-      if (state.selected && state.selected.did === did) {
-        state.values.set(name, value);
-        const target = row || state.rows[name];
-        if (target) {
-          target.valueEl.textContent = pretty(value);
-          if (target.sync) target.sync(value);
-          if (target.slider) {
-            target.slider.label.textContent = value;
-            target.slider.input.value = value;
-          }
-        }
-      }
-      const code = result && result.code;
-      toast(`${name} → ${pretty(value)} · ${code === 1 ? '网关已接收' : `code=${code ?? '?'}`}`);
-    } catch (e) {
-      toast(`${name}: ${e.message}`, true);
-    } finally {
-      if (row && row.writeBtn) row.writeBtn.disabled = false;
-    }
-  }
-
-  async function autoRead(did, gen) {
-    const common = ['on', 'brightness', 'temperature', 'relative-humidity', 'battery-level', 'percentage'];
-    for (const name of common) {
-      const row = state.rows[name];
-      if (!row || !row.readBtn) continue;
-      if (gen !== state.gen) return;
-      await readProp(did, row.prop, row);
-    }
-  }
-
-  async function runAction(did, action) {
-    try {
-      const result = await api(
-        `/api/devices/${encodeURIComponent(did)}/actions/${encodeURIComponent(action)}`,
-        { method: 'POST', body: '{}' },
-      );
-      toast(`${action} → ${JSON.stringify(result)}`);
-    } catch (e) {
-      toast(`${action}: ${e.message}`, true);
-    }
-  }
-
-  async function runScene(scene) {
-    try {
-      await api(`/api/scenes/${encodeURIComponent(scene.scene_id)}/run`, { method: 'POST' });
-      toast(`场景「${scene.name || scene.scene_id}」已执行`);
-    } catch (e) {
-      toast(`场景执行失败: ${e.message}`, true);
-    }
-  }
-
-  $('#search').addEventListener('input', renderDevices);
-  $('#reload').addEventListener('click', () => {
-    loadHealth();
-    loadDevices();
-    loadScenes();
-  });
-
-  loadHealth();
-  loadDevices();
-  loadScenes();
-})();
-</script>
+<script type="module" src="/assets/app.js"></script>
 </body>
 </html>

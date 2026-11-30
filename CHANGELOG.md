@@ -18,6 +18,9 @@
   本地 SwiftPM 包。
 - Rust API：核心同时产出 `rlib`，新增 `mijia::Mijia` 安全封装（JSON 进 / JSON 出）。
 - `example/`：axum Web 控制台，支持设备搜索、属性读写、动作与场景执行。
+  前端升级为 app 式界面：按房间分组、按设备类型选择模板、依据实际属性生成控制项，
+  支持 `#device=<did>` 深链、渐进式读取与服务端值缓存（`kind` / `state` / `values`），
+  静态资源拆分为 `/assets/` 下的原生 ES Modules。
 - `.github/workflows/release.yml`：打 tag 后在各原生 runner 构建并发布产物。
 
 ### Fixed

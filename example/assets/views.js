@@ -1,0 +1,787 @@
+import {
+  $,
+  $$,
+  KIND,
+  actionLabel,
+  api,
+  coerce,
+  el,
+  icon,
+  labelOfItem,
+  paintValue,
+  propsOf,
+  readMany,
+  readProp,
+  runAction,
+  runScene,
+  seedValues,
+  setBrandSub,
+  state,
+  summaryFor,
+  syncStatuses,
+  updateSyncButton,
+  valuesOf,
+  writable,
+  readable,
+  writeChoice,
+  writePropValue,
+  zhLabel,
+} from './core.js';
+import { HEROES, makeHeroCtx } from './heroes.js';
+
+/* `goHome` lives here because it needs the home renderer; it is re-exported. */
+export function goHome(push = true) {
+  state.selected = null;
+  state.info = null;
+  state.heroUsed = null;
+  state.heroRefresh = null;
+  state.actions = new Map();
+  if (push) history.pushState({}, '', location.pathname + location.search);
+  renderHome();
+}
+
+export function renderHome() {
+  state.gen++;
+  state.selected = null;
+  state.info = null;
+  state.heroUsed = null;
+  state.heroRefresh = null;
+  state.actions = new Map();
+  state.cards.clear();
+  setBrandSub(homeNameSafe());
+
+  const devices = state.devices;
+  const online = devices.filter((device) => device.online !== false).length;
+  const rooms = new Map();
+  for (const device of devices) {
+    const room = device.room || '未分组';
+    if (!rooms.has(room)) rooms.set(room, []);
+    rooms.get(room).push(device);
+  }
+
+  const view = $('#view');
+  const head = el(
+    'section',
+    { class: 'home-head' },
+    el(
+      'div',
+      {},
+      el('h1', { class: 'home-title' }, homeNameSafe()),
+      el('p', { class: 'home-sub' }, `${devices.length} 台设备 · ${online} 台在线`),
+    ),
+    el('span', { class: 'home-pill' }, icon('sparkles'), `${state.scenes.length} 个场景`),
+  );
+  view.replaceChildren(head);
+
+  if (!devices.length) {
+    view.append(emptyState('没有找到设备', '请确认 auth.json 已登录，并且账号下有设备。'));
+    updateSyncButton();
+    return;
+  }
+
+  if (state.scenes.length) {
+    view.append(
+      el(
+        'section',
+        { class: 'scene-section' },
+        el(
+          'div',
+          { class: 'section-head' },
+          el('h2', { class: 'section-title' }, '快捷场景'),
+          el('span', { class: 'section-note' }, '一键执行'),
+        ),
+        renderScenes(),
+      ),
+    );
+  }
+
+  const search = el(
+    'label',
+    { class: 'search' },
+    icon('search'),
+    el('input', {
+      type: 'search',
+      placeholder: '搜索设备、型号或房间',
+      autocomplete: 'off',
+      value: state.query || '',
+      oninput: (event) => {
+        state.query = event.target.value;
+        applyFilter();
+      },
+    }),
+  );
+  view.append(search);
+
+  const roomsBox = el('div');
+  for (const [room, items] of rooms) {
+    items.sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'),
+    );
+    const section = el(
+      'section',
+      { class: 'room' },
+      el(
+        'div',
+        { class: 'room-head' },
+        el('h2', { class: 'room-title' }, room),
+        el('span', { class: 'room-count' }, `${items.length} 台`),
+      ),
+    );
+    const grid = el('div', { class: 'grid' });
+    for (const device of items) grid.append(deviceCard(device));
+    section.append(grid);
+    roomsBox.append(section);
+  }
+  view.append(roomsBox);
+
+  applyFilter();
+  updateSyncButton();
+  syncStatuses();
+}
+
+export async function openDevice(device, push = true) {
+  if (push) {
+    history.pushState(
+      { did: device.did },
+      '',
+      `#device=${encodeURIComponent(device.did)}`,
+    );
+  }
+  const gen = ++state.gen;
+  state.selected = device;
+  state.info = null;
+  state.heroUsed = null;
+  state.heroRefresh = null;
+  state.actions = new Map();
+  setBrandSub(
+    [device.room, device.home].filter(Boolean).join(' · ') ||
+      (KIND[device.kind] || KIND.generic).label,
+  );
+  setSyncLabel('刷新');
+  renderDetailLoading(device);
+
+  try {
+    const info = await api(`/api/devices/${encodeURIComponent(device.did)}`);
+    if (gen !== state.gen) return;
+    state.info = info;
+    state.kind = device.kind || info.kind || 'generic';
+    state.props.set(
+      device.did,
+      new Map((info.properties || []).map((prop) => [prop.name, prop])),
+    );
+    state.actions = new Map(
+      (info.actions || []).map((action) => [action.name, action]),
+    );
+    seedValues(device.did, info.values);
+    renderDetail(device, info, state.kind);
+
+    // Hero properties first so the template comes alive quickly, then the
+    // remaining visible (non-advanced) properties to fill the state list.
+    const hero = [...(state.heroUsed || [])];
+    const rest = (info.properties || [])
+      .filter(
+        (prop) =>
+          readable(prop) && !state.heroUsed.has(prop.name) && !isAdvanced(prop),
+      )
+      .map((prop) => prop.name)
+      .slice(0, 16);
+    readMany(device, [...hero, ...rest]);
+  } catch (error) {
+    if (gen !== state.gen) return;
+    renderDetailError(device, error);
+  }
+}
+
+function setSyncLabel(text) {
+  const label = $('#sync-label');
+  if (label) label.textContent = text;
+  const button = $('#sync');
+  if (button) {
+    button.title = text === '刷新' ? '刷新当前设备状态' : '刷新设备状态';
+  }
+}
+
+function homeNameSafe() {
+  const device = state.devices.find((item) => item.home);
+  return (device && device.home) || '我的家';
+}
+
+function emptyState(title, text) {
+  return el(
+    'div',
+    { class: 'empty' },
+    el('div', { class: 'empty-icon' }, icon('info')),
+    el('h2', {}, title),
+    el('p', {}, text),
+  );
+}
+
+function renderScenes() {
+  const list = el('div', { class: 'scene-list' });
+  for (const scene of state.scenes) {
+    list.append(
+      el(
+        'button',
+        { class: 'scene-card', type: 'button', onclick: () => runScene(scene) },
+        el('span', { class: 'scene-icon' }, icon('play')),
+        el(
+          'span',
+          {},
+          el('span', { class: 'scene-name' }, scene.name || scene.scene_id),
+          el('span', { class: 'scene-home' }, '一键执行'),
+        ),
+      ),
+    );
+  }
+  return list;
+}
+
+function deviceCard(device) {
+  const meta = KIND[device.kind] || KIND.generic;
+  const card = el(
+    'button',
+    {
+      class: `card a-${meta.accent}`,
+      type: 'button',
+      onclick: () => openDevice(device),
+    },
+    el('span', { class: 'card-icon' }, icon(meta.icon)),
+    el(
+      'span',
+      { class: 'card-body' },
+      el('span', { class: 'card-name' }, device.name || device.did),
+      el(
+        'span',
+        { class: 'card-meta' },
+        [device.room, device.online === false ? '离线' : '在线']
+          .filter(Boolean)
+          .join(' · '),
+      ),
+      el(
+        'span',
+        { class: 'card-status', dataset: { cardStatus: '' } },
+        summaryFor(device) || meta.blurb,
+      ),
+    ),
+    el('span', {
+      class: `card-dot${device.online === false ? '' : ' on'}`,
+    }),
+  );
+  state.cards.set(device.did, card);
+  return card;
+}
+
+function applyFilter() {
+  const query = (state.query || '').trim().toLowerCase();
+  let shown = 0;
+  for (const device of state.devices) {
+    const card = state.cards.get(device.did);
+    if (!card) continue;
+    const meta = KIND[device.kind] || KIND.generic;
+    const hay = [device.name, device.model, device.room, device.home, meta.label]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    const match = !query || hay.includes(query);
+    card.hidden = !match;
+    if (match) shown++;
+  }
+  for (const section of $$('.room')) {
+    section.hidden = ![...section.querySelectorAll('.card')].some((card) => !card.hidden);
+  }
+  const sub = $('.home-sub');
+  if (sub) {
+    const online = state.devices.filter((device) => device.online !== false).length;
+    sub.textContent = query
+      ? `${shown} / ${state.devices.length} 台匹配`
+      : `${state.devices.length} 台设备 · ${online} 台在线`;
+  }
+}
+
+function detailTop(device) {
+  const badge =
+    device.online === false
+      ? el('span', { class: 'badge off' }, '离线')
+      : el('span', { class: 'badge' }, '在线');
+  return el(
+    'div',
+    { class: 'detail-top' },
+    el(
+      'button',
+      { class: 'back-btn', type: 'button', title: '返回', onclick: () => goHome() },
+      icon('back'),
+    ),
+    el(
+      'div',
+      { class: 'detail-title' },
+      el('h1', {}, device.name || device.did),
+      el(
+        'div',
+        { class: 'detail-sub' },
+        [device.room, device.model].filter(Boolean).join(' · ') ||
+          (KIND[device.kind] || KIND.generic).label,
+      ),
+    ),
+    badge,
+  );
+}
+
+function renderDetailLoading(device) {
+  $('#view').replaceChildren(
+    el(
+      'div',
+      { class: 'detail' },
+      detailTop(device),
+      el(
+        'div',
+        { class: 'loading' },
+        el('div', { class: 'sk tall' }),
+        el('div', { class: 'sk' }),
+        el('div', { class: 'sk' }),
+      ),
+    ),
+  );
+}
+
+function renderDetailError(device, error) {
+  $('#view').replaceChildren(
+    el(
+      'div',
+      { class: 'detail' },
+      detailTop(device),
+      emptyState('读取设备失败', error.message),
+    ),
+  );
+}
+
+function renderDetail(device, info, kind) {
+  const ctx = makeHeroCtx(info);
+  const hero = (HEROES[kind] || HEROES.generic)(device, info, ctx);
+  state.heroUsed = ctx.used;
+
+  const view = $('#view');
+  const container = el('div', { class: 'detail' });
+  container.append(detailTop(device), hero);
+
+  const sections = buildPropertySections(device, info, ctx);
+  for (const section of sections) container.append(section);
+
+  const actions = buildActions(device, info, ctx.usedActions);
+  if (actions) container.append(actions);
+
+  view.replaceChildren(container);
+
+  for (const [name, value] of valuesOf(device.did)) {
+    if (propsOf(device.did).has(name)) paintValue(device.did, name, value);
+  }
+  if (typeof state.heroRefresh === 'function') state.heroRefresh();
+}
+
+function sectionBlock(title, note, content) {
+  return el(
+    'section',
+    { class: 'section' },
+    el(
+      'div',
+      { class: 'section-head' },
+      el('h2', { class: 'section-title' }, title),
+      note ? el('span', { class: 'section-note' }, note) : null,
+    ),
+    content,
+  );
+}
+
+const ADVANCED_PREFIXES = [
+  'remote-',
+  'customized-',
+  'recipe-',
+  'offline-',
+  'json-',
+  'idx-',
+  'user-',
+  'rec-',
+  'set-parameter-',
+  'on-or-',
+];
+
+/** Command-style properties such as `brightness-add` are not state controls. */
+const ADVANCED_SUFFIXES = ['-add', '-dec', '-switch', '-sw', '-toggle'];
+
+const ADVANCED_NAMES = new Set([
+  'sn',
+  'mac',
+  'miid',
+  'data-num',
+  'button-type',
+  'fault-value',
+  'longitude-latitude',
+  'indoor-pipe-temp',
+  'indoor-fan-speed',
+  'outdoor-temp',
+  'outdoor-pipe-temp',
+  'outdoor-exhaust-temp',
+  'outdoor-fan-lever',
+  'outdoor--current',
+  'outdoor-m-voltage',
+  'compressor-frequency',
+  'fourway-valve-switch',
+  'expansion-valve',
+  'real-heater-switch',
+  'realindoor-fan-lever',
+  'elec-count',
+  'running-duration',
+  'timer',
+  'clean',
+  'examine',
+  'error',
+  'iot-temp',
+  'temp-ctrl',
+  'smart-sleep-ctrl',
+  'humidity-range',
+  'temperature-humidity',
+  'on-duration',
+  'off-duration',
+  'working-time',
+  'surge-power',
+  'over-power',
+  'power-enable',
+  'task-switch',
+  'countdown-info',
+  'switch-event',
+  'appoint-time',
+  'appoint-time-left',
+  'turn-pot',
+  'turn-pot-cfg',
+  'food-quanty',
+  'preheat-switch',
+  'left-time',
+  'work-time',
+  'work-temp',
+  'work-mode',
+  'work-status',
+  'work-data',
+  'disable',
+  'time',
+  'time-zone',
+  'default',
+  'light-save',
+  'dimming',
+  'inteligent-switch',
+  'night-switch',
+  'remote-switch',
+  'fan-percent',
+  'target-humidity',
+  'switch',
+  'on-3',
+  'on-4',
+  'on-6',
+  'status',
+  'weight-result',
+  'offline-data',
+  'json-string',
+  'offline-msg-cnt',
+  'firmware-version',
+  'battery-status',
+  'share-user-list',
+  'current-time',
+  'unit',
+  'default-power-on-state',
+  'flex-switch',
+  'interactive-switch',
+  'pilot-switch',
+  'switch-toggle',
+  'ringtone',
+  'on-off',
+  'brightness-add',
+  'brightness-dec',
+  'brightness-switch',
+  'colortemperature-add',
+  'colortemperature-dec',
+  'colortemperature-sw',
+]);
+
+const PROP_ORDER = [
+  'on',
+  'on-2',
+  'mode',
+  'target-temperature',
+  'fan-level',
+  'brightness',
+  'color-temperature',
+  'volume',
+  'mute',
+  'eco',
+  'heater',
+  'dryer',
+  'sleep-mode',
+  'vertical-swing',
+  'vertical-angle',
+  'indicator-light',
+  'delay',
+  'off-delay-time',
+  'countdown',
+  'temperature',
+  'relative-humidity',
+  'electric-power',
+  'power-consumption',
+  'voltage',
+  'electric-current',
+  'fault',
+];
+
+function isAdvanced(prop) {
+  const name = prop.name;
+  if (ADVANCED_PREFIXES.some((prefix) => name.startsWith(prefix))) return true;
+  if (ADVANCED_SUFFIXES.some((suffix) => name.endsWith(suffix))) return true;
+  if (ADVANCED_NAMES.has(name)) return true;
+  if (name === 'mode' && (prop.value_list || []).length > 4) return true;
+  return false;
+}
+
+function sortProps(list) {
+  list.sort((a, b) => {
+    const ia = PROP_ORDER.indexOf(a.name);
+    const ib = PROP_ORDER.indexOf(b.name);
+    if (ia !== ib) return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+    return a.name.localeCompare(b.name);
+  });
+}
+
+function buildPropertySections(device, info, ctx) {
+  const groups = { control: [], status: [], advanced: [] };
+  for (const prop of info.properties || []) {
+    if (ctx.used.has(prop.name)) continue;
+    if (isAdvanced(prop)) groups.advanced.push(prop);
+    else if (writable(prop)) groups.control.push(prop);
+    else if (readable(prop)) groups.status.push(prop);
+    else groups.advanced.push(prop);
+  }
+  sortProps(groups.control);
+  sortProps(groups.status);
+  sortProps(groups.advanced);
+
+  const sections = [];
+  if (groups.control.length) {
+    sections.push(
+      sectionBlock('控制', `${groups.control.length} 项`, propList(device, groups.control)),
+    );
+  }
+  if (groups.status.length) {
+    sections.push(
+      sectionBlock('状态', `${groups.status.length} 项`, propList(device, groups.status)),
+    );
+  }
+  if (groups.advanced.length) {
+    sections.push(advancedBlock(device, groups.advanced));
+  }
+  return sections;
+}
+
+function propList(device, list) {
+  const box = el('div', { class: 'prop-list' });
+  for (const prop of list) box.append(propertyRow(device, prop));
+  return box;
+}
+
+function advancedBlock(device, list) {
+  const details = el('details', { class: 'advanced' });
+  details.append(
+    el(
+      'summary',
+      {},
+      icon('chevron'),
+      '高级 / 调试属性',
+      el('span', { class: 'summary-count' }, `${list.length} 项`),
+    ),
+  );
+  details.append(propList(device, list));
+  return details;
+}
+
+function readButton(device, prop) {
+  return el(
+    'button',
+    {
+      class: 'read-btn',
+      type: 'button',
+      title: '读取',
+      onclick: () => readProp(device, prop.name, { quiet: false }),
+    },
+    icon('refresh'),
+  );
+}
+
+function propertyRow(device, prop) {
+  const actions = el('div', { class: 'prop-actions' });
+  const isBool = prop.type === 'bool';
+  const choices = Array.isArray(prop.value_list) && prop.value_list.length > 0;
+
+  if (writable(prop) && isBool) {
+    if (readable(prop)) actions.append(readButton(device, prop));
+    const input = el('input', { type: 'checkbox', dataset: { sync: prop.name } });
+    input.addEventListener('change', () =>
+      writePropValue(device, prop.name, input.checked),
+    );
+    actions.append(
+      el(
+        'label',
+        { class: 'switch' },
+        input,
+        el('span', { class: 'track', 'aria-hidden': 'true' }),
+      ),
+    );
+  } else {
+    // For enums the active choice already shows the current value; a separate
+    // "—" placeholder just adds noise.
+    if (!choices) {
+      actions.append(
+        el('span', { class: 'prop-value', dataset: { value: prop.name } }, '—'),
+      );
+    }
+    if (readable(prop)) actions.append(readButton(device, prop));
+    if (writable(prop)) actions.append(writeControl(device, prop));
+  }
+
+  return el(
+    'div',
+    { class: `prop-row${choices ? ' wide' : ''}` },
+    el(
+      'div',
+      { class: 'prop-info' },
+      el('div', { class: 'prop-label' }, zhLabel(prop)),
+      el('div', { class: 'prop-key' }, prop.name),
+    ),
+    actions,
+  );
+}
+
+function writeControl(device, prop) {
+  if (Array.isArray(prop.value_list) && prop.value_list.length) {
+    if (prop.value_list.length <= 4) {
+      return segmentedControl(device, prop);
+    }
+    const select = el('select', { class: 'mini-select', dataset: { sync: prop.name } });
+    for (const item of prop.value_list) {
+      select.append(el('option', { value: String(item.value) }, labelOfItem(item)));
+    }
+    select.addEventListener('change', () =>
+      writeChoice(device, prop.name, coerce(prop, select.value)),
+    );
+    return select;
+  }
+
+  if (['uint', 'int', 'float'].includes(prop.type)) {
+    const range = prop.range || [];
+    const input = el('input', {
+      class: 'mini-input',
+      type: 'number',
+      min: range[0] ?? undefined,
+      max: range[1] ?? undefined,
+      step: range[2] ?? 1,
+      dataset: { sync: prop.name },
+    });
+    const button = el(
+      'button',
+      {
+        class: 'mini-btn',
+        type: 'button',
+        onclick: () => writePropValue(device, prop.name, Number(input.value)),
+      },
+      '设置',
+    );
+    return el('span', {}, input, button);
+  }
+
+  const input = el('input', {
+    class: 'mini-input',
+    type: 'text',
+    dataset: { sync: prop.name },
+  });
+  const button = el(
+    'button',
+    {
+      class: 'mini-btn',
+      type: 'button',
+      onclick: () => writePropValue(device, prop.name, input.value),
+    },
+    '设置',
+  );
+  return el('span', {}, input, button);
+}
+
+function segmentedControl(device, prop) {
+  const row = el('div', { class: 'segmented' });
+  for (const item of prop.value_list) {
+    row.append(
+      el(
+        'button',
+        {
+          class: 'seg',
+          type: 'button',
+          dataset: { choiceFor: prop.name, choiceValue: String(item.value) },
+          onclick: () => writeChoice(device, prop.name, item.value),
+        },
+        labelOfItem(item),
+      ),
+    );
+  }
+  return row;
+}
+
+/**
+ * Actions that need arguments the console cannot collect yet. Calling them
+ * without params only produces a cloud error, so keep them out of the UI.
+ */
+const PARAM_ACTIONS = new Set([
+  'seek',
+  'play-radio',
+  'play-text',
+  'execute-text-directive',
+  'play-music',
+  'post',
+  'add-user',
+  'update-user',
+  'delete-user',
+  'del-user',
+  'switch-user',
+  'switch-current-user',
+  'update-weight',
+  'request-offline-data',
+  'confirm-offline-data',
+  'comfirm-offline-data',
+  'sync',
+  'del-share-users',
+]);
+
+function buildActions(device, info, usedActions) {
+  const actions = (info.actions || []).filter(
+    (action) => !usedActions.has(action.name) && !PARAM_ACTIONS.has(action.name),
+  );
+  if (!actions.length) return null;
+  const row = el('div', { class: 'actions' });
+  for (const action of actions) row.append(actionButton(device, action));
+  return sectionBlock('设备动作', `${actions.length} 个`, row);
+}
+
+function actionButton(device, action) {
+  const warn = /cancel|stop|off|reset|delete|del|factory/i.test(action.name);
+  return el(
+    'button',
+    {
+      class: `action-btn${warn ? ' warn' : ''}`,
+      type: 'button',
+      title: action.description || action.name,
+      onclick: () => runAction(device, action.name),
+    },
+    icon(actionIcon(action.name, warn)),
+    actionLabel(action),
+  );
+}
+
+function actionIcon(name, warn) {
+  if (warn) return 'power';
+  if (/pause/.test(name)) return 'pause';
+  if (/next/.test(name)) return 'next';
+  if (/prev/.test(name)) return 'prev';
+  return 'play';
+}
