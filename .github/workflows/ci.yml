@@ -56,6 +56,17 @@ jobs:
         if: runner.os == 'macOS'
         run: ./tools/build.sh
 
+  jni-shim:
+    name: jni shim
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: syntax check
+        run: |
+          cc -fsyntax-only -Wall -Wextra -Werror -I include \
+            -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" \
+            bindings/android/jni/mijia_jni.c
+
   python-binding:
     name: python binding
     runs-on: ubuntu-latest

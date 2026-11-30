@@ -1,0 +1,32 @@
+// swift-tools-version: 5.9
+//
+// Local Swift package assembled by tools/package.sh:
+//
+//   swift/
+//   ├── Package.swift
+//   ├── Artifacts/MijiaCore.xcframework
+//   └── Sources/Mijia/Mijia.swift
+//
+// Add this directory with `swift package add-dependency` (path-based) or drag it
+// into Xcode as a local package. The binary target carries device + simulator
+// slices, so no extra build settings are required.
+import PackageDescription
+
+let package = Package(
+    name: "Mijia",
+    platforms: [
+        .iOS(.v13),
+        .macOS(.v11),
+    ],
+    products: [
+        .library(name: "Mijia", targets: ["Mijia"]),
+    ],
+    targets: [
+        .binaryTarget(name: "MijiaCore", path: "Artifacts/MijiaCore.xcframework"),
+        .target(
+            name: "Mijia",
+            dependencies: ["MijiaCore"],
+            path: "Sources/Mijia"
+        ),
+    ]
+)

@@ -53,6 +53,7 @@ stage() {
   local d="$1"
   mkdir -p "$d/include" "$d/lib"
   cp include/mijia.h "$d/include/"
+  [ -f include/module.modulemap ] && cp include/module.modulemap "$d/include/"
   {
     echo "mijia-core $VERSION"
     echo "upstream: https://github.com/lovexiaov/mijia-api-rust"
@@ -131,6 +132,16 @@ build_ios() {
 
   cp "target/$dev/release/libmijia.a" "$d/lib/libmijia-ios-arm64.a"
   cp "$WORK/ios-sim/libmijia.a" "$d/lib/libmijia-ios-simulator.a"
+
+  # Assemble a ready-to-use Swift package: binary target + Swift shell.
+  local swift="$d/swift"
+  mkdir -p "$swift/Sources/Mijia" "$swift/Artifacts"
+  cp bindings/ios/Package.swift.template "$swift/Package.swift"
+  cp bindings/ios/Mijia.swift "$swift/Sources/Mijia/"
+  cp bindings/ios/README.md "$swift/" 2>/dev/null || true
+  mv "$d/MijiaCore.xcframework" "$swift/Artifacts/MijiaCore.xcframework"
+  ln -s "swift/Artifacts/MijiaCore.xcframework" "$d/MijiaCore.xcframework"
+
   pack "$d" ios
 }
 
@@ -175,14 +186,25 @@ build_android() {
       "AR_$(under "$t")=$bin/llvm-ar" \
       "RANLIB_$(under "$t")=$bin/llvm-ranlib" \
       cargo build --release --target "$t"
-    mkdir -p "$d/jniLibs/$abi"
-    cp "target/$t/release/libmijia.so" "$d/jniLibs/$abi/"
+    mkdir -p "$d/jniLibs/$abi" "$d/lib/$abi"
+    cp "target/$t/release/libmijia.so" "$d/lib/$abi/"
+    # Bundle the Rust static library into one JNI .so per ABI.
+    "$bin/$cc" -shared -fPIC -O2 \
+      -I include \
+      bindings/android/jni/mijia_jni.c \
+      "target/$t/release/libmijia.a" \
+      -o "$d/jniLibs/$abi/libmijiajni.so" \
+      -llog -ldl -lm
   }
 
   build_one aarch64-linux-android arm64-v8a "aarch64-linux-android${api}-clang"
   build_one armv7-linux-androideabi armeabi-v7a "armv7a-linux-androideabi${api}-clang"
   build_one i686-linux-android x86 "i686-linux-android${api}-clang"
   build_one x86_64-linux-android x86_64 "x86_64-linux-android${api}-clang"
+
+  mkdir -p "$d/kotlin"
+  cp -R bindings/android/kotlin/. "$d/kotlin/"
+  cp bindings/android/README.md "$d/" 2>/dev/null || true
 
   pack "$d" android
 }

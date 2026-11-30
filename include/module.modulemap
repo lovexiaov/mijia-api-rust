@@ -1,0 +1,9 @@
+// Clang module map so Swift can `import MijiaCore` from the XCFramework.
+//
+// `xcodebuild -create-xcframework -headers include` copies this file next to
+// mijia.h, which is enough for SwiftPM / Xcode to treat the static library as
+// a module named MijiaCore.
+module MijiaCore {
+    header "mijia.h"
+    export *
+}

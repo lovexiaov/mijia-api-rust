@@ -12,6 +12,10 @@
 - Python CLI 新增 `consumables` 与 `stats` 子命令；`stats` 的 `key` 可直接传属性名。
 - `tools/package.sh`：一条命令打包 macOS（universal）、iOS（XCFramework）、
   Android（4 ABI）、Linux（x86_64/aarch64）、Windows（x86_64）。
+- Android 绑定：Kotlin `MijiaClient` + C JNI shim，打包为 `libmijiajni.so`（4 ABI），
+  字符串按标准 UTF-8 转换，支持 CJK 与 emoji。
+- iOS 绑定：Swift `MijiaClient` + `module.modulemap`，XCFramework 附带可直接引用的
+  本地 SwiftPM 包。
 - `.github/workflows/release.yml`：打 tag 后在各原生 runner 构建并发布产物。
 
 ### Fixed

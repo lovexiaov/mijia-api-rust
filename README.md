@@ -69,14 +69,19 @@ mijia-api-rust/
 │   ├── spec.rs        miot-spec.org 规格解析与重名去重
 │   ├── device.rs      设备定位、属性读写、动作调用、类型强制与范围校验
 │   └── lib.rs         C ABI 与 JSON 方法分发
-├── include/mijia.h    C 头文件
+├── include/
+│   ├── mijia.h        C 头文件
+│   └── module.modulemap  Swift / Clang 模块映射（打进 XCFramework）
 ├── bindings/
 │   ├── python/        ctypes 绑定 + CLI
 │   ├── node/          koffi FFI demo
-│   └── c/             原生 C 消费者
+│   ├── c/             原生 C 消费者
+│   ├── android/       Kotlin 封装 + JNI shim（C）
+│   └── ios/           Swift 封装 + SwiftPM 模板
 ├── tools/
 │   ├── build.sh       构建 + 修补 + 自检一条龙
-│   └── fix_macho_align.py  macOS 27 字符串池对齐修补
+│   ├── fix_macho_align.py  macOS 27 字符串池对齐修补
+│   └── package.sh     五平台打包 + Android JNI / iOS Swift 包组装
 ├── UPSTREAM.md        上游 commit、方法映射、未移植清单
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
@@ -172,6 +177,38 @@ clang -O2 -I include bindings/c/demo.c -L target/release -lmijia -o /tmp/mijia_d
 DYLD_LIBRARY_PATH=target/release /tmp/mijia_demo "$MIJIA_AUTH" ping '{}'
 ```
 
+### Android
+
+`tools/package.sh --targets android` 产出 `jniLibs/<abi>/libmijiajni.so`（Rust 核心 + JNI shim）
+和 Kotlin 源码 `kotlin/io/github/lovexiaov/mijia/MijiaClient.kt`。详见
+[`bindings/android/README.md`](bindings/android/README.md)。
+
+```kotlin
+val mijia = MijiaClient.open(context.filesDir.resolve("auth.json"))
+
+val devices = mijia.listDevices()
+val temperature = mijia.getProp("温湿度计", "temperature")
+mijia.setProp("客厅灯", "on", true)
+mijia.close()
+```
+
+JNI shim 用标准 UTF-8 转换（而非 Modified UTF-8），中文设备名和 emoji 都能正确往返。
+
+### iOS
+
+`tools/package.sh --targets ios` 产出 `MijiaCore.xcframework`（含 `module.modulemap`）
+和一个可直接加入 Xcode / SwiftPM 的 `swift/` 本地包。详见
+[`bindings/ios/README.md`](bindings/ios/README.md)。
+
+```swift
+import Mijia
+
+let mijia = try MijiaClient(authPath: authFile.path)
+let devices = try mijia.listDevices()
+let temperature = try mijia.getProp(device: "温湿度计", prop: "temperature")
+try mijia.setProp(device: "客厅灯", prop: "on", value: true)
+```
+
 ## 构建
 
 ```bash
@@ -220,8 +257,8 @@ CI 在 Linux / macOS / Windows 上跑 `fmt`、`clippy`、`test` 与 release 构�
 | Linux x86_64 | `x86_64-unknown-linux-gnu` | 建议 `cross` 或 zig |
 | Linux arm64 | `aarch64-unknown-linux-gnu` | 同上 |
 | Windows x64 | `x86_64-pc-windows-msvc` | 产出 `mijia.dll` |
-| Android arm64 | `aarch64-linux-android` | 需 NDK，后续可接 JNI |
-| iOS arm64 | `aarch64-apple-ios` | 需静态库 + Xcode 工程 |
+| Android arm64 | `aarch64-linux-android` | 需 NDK，JNI 绑定见 `bindings/android` |
+| iOS arm64 | `aarch64-apple-ios` | 静态库 + XCFramework + Swift 绑定见 `bindings/ios` |
 
 ```bash
 rustup target add x86_64-apple-darwin
@@ -243,8 +280,8 @@ TARGETS=android ./tools/package.sh      # 也可以用环境变量
 | 包 | 内容 | 所需工具链 |
 | --- | --- | --- |
 | `mijia-core-<v>-macos-universal.tar.gz` | `libmijia.dylib`（arm64 + x86_64）、`libmijia.a` | macOS + Xcode |
-| `mijia-core-<v>-ios.tar.gz` | `MijiaCore.xcframework`（device + simulator） | macOS + Xcode |
-| `mijia-core-<v>-android.tar.gz` | `jniLibs/{arm64-v8a,armeabi-v7a,x86,x86_64}/libmijia.so` | Android NDK |
+| `mijia-core-<v>-ios.tar.gz` | `swift/`（SwiftPM 包）、`MijiaCore.xcframework`（device + simulator） | macOS + Xcode |
+| `mijia-core-<v>-android.tar.gz` | `jniLibs/{arm64-v8a,armeabi-v7a,x86,x86_64}/libmijiajni.so`、Kotlin 源码、原始 `libmijia.so` | Android NDK |
 | `mijia-core-<v>-linux.tar.gz` | `lib/{x86_64,aarch64}/libmijia.{so,a}`（glibc 2.17） | Linux 主机，或 `cargo-zigbuild` + `zig` |
 | `mijia-core-<v>-windows-x86_64-<abi>.tar.gz` | `mijia.dll` + 导入库 + `mijia.lib`，`<abi>` 为 `msvc` 或 `gnu` | Windows 主机 / `cargo-xwin`（MSVC）、`mingw-w64`（GNU） |
 
@@ -253,6 +290,9 @@ TARGETS=android ./tools/package.sh      # 也可以用环境变量
 - Windows 分两种 ABI：CI 的 Windows runner 产出 `msvc`；本地用 mingw-w64 产出 `gnu`。
   DLL 都可被 Python `ctypes` / Node `koffi` 直接加载；MSVC 的 C/C++ 工程建议用 `msvc` 包。
 - macOS 的 dylib 会先做逐架构对齐修补再 `lipo`，合并后重新签名。
+- Android 的 `libmijiajni.so` 把 Rust 静态库和 JNI shim 合成一个文件；arm64 / x86_64
+  使用 16 KB 页对齐，满足 Android 15+ 要求。
+- iOS 的 XCFramework 内嵌 `module.modulemap`，`swift/` 里是可直接引用的本地 SwiftPM 包。
 
 发布时打 tag 即可：
 
@@ -274,6 +314,7 @@ git tag v0.1.0 && git push origin v0.1.0
 | 耗材列表 | 温湿度计剩余电量 50 |
 | 统计接口 | 米家插座 `prop.5.1` 日/周/月统计返回真实数据（该型号不支持 `stat_hour_v3`） |
 | C ABI | Python / Node / C 三种消费者均调用成功 |
+| 移动端绑定 | Kotlin 编译通过，JNI 符号与 5 个 C ABI 符号齐全；Swift 对 XCFramework 通过 `swiftc -typecheck` |
 | 打包 | macOS universal `dlopen` 通过；iOS XCFramework 含 5 个符号；Android 4 个 ABI；Linux x86_64/aarch64 依赖 glibc 2.17 |
 
 ## 已知限制
