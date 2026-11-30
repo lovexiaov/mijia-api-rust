@@ -82,6 +82,7 @@ mijia-api-rust/
 │   ├── build.sh       构建 + 修补 + 自检一条龙
 │   ├── fix_macho_align.py  macOS 27 字符串池对齐修补
 │   └── package.sh     五平台打包 + Android JNI / iOS Swift 包组装
+├── example/           axum Web 控制台（Rust 直接调用核心）
 ├── UPSTREAM.md        上游 commit、方法映射、未移植清单
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
@@ -136,6 +137,24 @@ void  mijia_free_string(char *text);
 `device` 可以是 `did`，也可以是唯一的设备名；重名时会报错并列出候选 `did`。
 
 ## 绑定
+
+### Rust
+
+核心同时以 `rlib` 形式提供，Rust 项目可以直接调用，不必经过 C 字符串：
+
+```toml
+[dependencies]
+mijia = { package = "mijia-core", path = "path/to/mijia-api-rust" }
+```
+
+```rust
+use mijia::Mijia;
+
+let mijia = Mijia::new(Some("auth.json")).unwrap();
+let devices = mijia.call("list_devices", &serde_json::json!({})).unwrap();
+```
+
+`Mijia` 内部用 `Mutex` 串行化请求，可以直接放进 `Arc` 共享。
 
 ### Python
 
@@ -208,6 +227,19 @@ let devices = try mijia.listDevices()
 let temperature = try mijia.getProp(device: "温湿度计", prop: "temperature")
 try mijia.setProp(device: "客厅灯", prop: "on", value: true)
 ```
+
+### Web 示例
+
+`example/` 是一个 axum 控制台，演示 Rust 直接调用核心库：
+
+```bash
+cargo run -p mijia-web -- /path/to/auth.json
+# 打开 http://127.0.0.1:8787
+```
+
+支持设备搜索、属性读写、动作执行和场景执行；灯具带开关与亮度滑杆。
+默认只监听 `127.0.0.1`，示例本身没有鉴权，不要直接暴露到公网。
+详见 [`example/README.md`](example/README.md)。
 
 ## 构建
 

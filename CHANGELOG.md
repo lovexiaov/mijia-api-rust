@@ -16,6 +16,8 @@
   字符串按标准 UTF-8 转换，支持 CJK 与 emoji。
 - iOS 绑定：Swift `MijiaClient` + `module.modulemap`，XCFramework 附带可直接引用的
   本地 SwiftPM 包。
+- Rust API：核心同时产出 `rlib`，新增 `mijia::Mijia` 安全封装（JSON 进 / JSON 出）。
+- `example/`：axum Web 控制台，支持设备搜索、属性读写、动作与场景执行。
 - `.github/workflows/release.yml`：打 tag 后在各原生 runner 构建并发布产物。
 
 ### Fixed

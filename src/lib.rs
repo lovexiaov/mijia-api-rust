@@ -159,6 +159,52 @@ pub unsafe extern "C" fn mijia_free_string(text: *mut c_char) {
     }
 }
 
+/// Rust-native handle over the same core used by the C ABI.
+///
+/// Unlike the FFI layer this takes and returns [`Value`] directly, so Rust
+/// callers do not need to marshal JSON strings. Calls are serialized by the
+/// internal mutex, which makes `Mijia` `Send + Sync` and safe to share.
+///
+/// ```no_run
+/// use mijia::Mijia;
+///
+/// let mijia = Mijia::new(Some("auth.json")).unwrap();
+/// let devices = mijia.call("list_devices", &serde_json::json!({})).unwrap();
+/// println!("{} devices", devices.as_array().map_or(0, |d| d.len()));
+/// ```
+pub struct Mijia {
+    ctx: MijiaCtx,
+}
+
+impl Mijia {
+    /// Create a handle.
+    ///
+    /// `auth_path` follows the same rules as [`mijia_new`]: a file or directory,
+    /// and `None` / empty uses `~/.config/mijia-api/auth.json`.
+    pub fn new(auth_path: Option<&str>) -> Result<Self, String> {
+        let path = match auth_path {
+            Some(path) if !path.trim().is_empty() => path.to_string(),
+            _ => default_auth_path(),
+        };
+        Ok(Self {
+            ctx: MijiaCtx {
+                client: Mutex::new(client::Client::new(&path)),
+            },
+        })
+    }
+
+    /// ABI version of this core.
+    pub const fn abi_version() -> u32 {
+        ABI_VERSION
+    }
+
+    /// Invoke a method with JSON params and get JSON back.
+    pub fn call(&self, method: &str, params: &Value) -> Result<Value, String> {
+        let mut guard = self.ctx.client.lock().unwrap_or_else(|e| e.into_inner());
+        dispatch(&mut guard, method, params)
+    }
+}
+
 fn dispatch(client: &mut client::Client, method: &str, params: &Value) -> Result<Value, String> {
     match method {
         "ping" => Ok(json!({

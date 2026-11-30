@@ -67,6 +67,17 @@ jobs:
             -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" \
             bindings/android/jni/mijia_jni.c
 
+  example-web:
+    name: example web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p mijia-web --all-targets -- -D warnings
+
   python-binding:
     name: python binding
     runs-on: ubuntu-latest

@@ -12,7 +12,12 @@ categories = ["api-bindings", "ffi"]
 
 [lib]
 name = "mijia"
-crate-type = ["cdylib", "staticlib"]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[workspace]
+members = ["example"]
+default-members = ["."]
+resolver = "2"
 
 [dependencies]
 serde_json = "1"
