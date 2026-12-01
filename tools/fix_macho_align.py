@@ -62,6 +62,7 @@ def main(argv):
     off = 32
     symtab_off = None
     linkedit_off = None
+    signature_size = 0
     targets = []  # (field_offset, kind)
 
     for _ in range(ncmds):
@@ -73,6 +74,8 @@ def main(argv):
             if name == b"__LINKEDIT":
                 linkedit_off = off
         elif cmd in LINKEDIT_DATA_CMDS:
+            if cmd == LC_CODE_SIGNATURE:
+                signature_size = struct.unpack_from("<I", data, off + 12)[0]
             targets.append((off + 8, "linkedit_data"))
         elif cmd == LC_DYLD_INFO or cmd == LC_DYLD_INFO_ONLY:
             # rebase_off, bind_off, weak_bind_off, lazy_bind_off, export_off
@@ -99,6 +102,12 @@ def main(argv):
         return 0
     if dry:
         return 0
+    if signature_size:
+        print(
+            "  error: dylib is still signed; run `codesign --remove-signature <dylib>` first",
+            file=sys.stderr,
+        )
+        return 1
 
     # Insert padding immediately before the string pool.
     data[stroff:stroff] = b"\0" * pad
