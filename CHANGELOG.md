@@ -21,9 +21,11 @@
   前端升级为 app 式界面：按房间分组、按设备类型选择模板、依据实际属性生成控制项，
   支持 `#device=<did>` 深链、渐进式读取与服务端值缓存（`kind` / `state` / `values`），
   静态资源拆分为 `/assets/` 下的原生 ES Modules。
-- `example/` 历史数据：`GET /api/devices/{device}/stats` 封装核心 `statistics`，
-  详情页提供可折叠历史曲线，支持 24 小时 / 7 天 / 30 天，自动把属性名解析成
-  `prop.{siid}.{piid}`，聚合值归一化为数值后渲染 SVG；不支持统计的属性显示明确提示。
+- `example/` 历史数据：新增 `device_data`（云端 `user/get_user_device_data`）与
+  `GET /api/devices/{device}/history`，详情页提供可折叠历史曲线，支持 24 小时 /
+  7 天 / 30 天 / 90 天。温度、湿度、亮度、功率等任意数值属性使用原始上报点并按
+  1000 条/页自动翻页；耗电量等能源属性优先使用日统计，失败时回退原始记录。
+  自动解析 `siid.piid`、归一化聚合值，并为无记录/离线设备给出明确提示。
 - `.github/workflows/release.yml`：打 tag 后在各原生 runner 构建并发布产物。
 
 ### Fixed

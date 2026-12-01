@@ -143,6 +143,29 @@ def cmd_stats(args, client):
     dump(client.call("statistics", params=query))
 
 
+def cmd_history(args, client):
+    info = client.call("device_info", device=args.device)
+
+    key = args.key
+    if not re.fullmatch(r"(?:prop\.)?\d+\.\d+", key):
+        prop = next((p for p in info["properties"] if p["name"] == key), None)
+        if prop is None:
+            raise MijiaError(f"设备 {args.device} 没有属性 {key}")
+        key = f"{prop['method']['siid']}.{prop['method']['piid']}"
+    key = key.removeprefix("prop.")
+
+    now = int(time.time())
+    query = {
+        "did": info["did"],
+        "key": key,
+        "type": "prop",
+        "limit": args.limit,
+        "time_start": now - args.days * 86400,
+        "time_end": now + 60,
+    }
+    dump(client.call("device_data", params=query))
+
+
 def cmd_scene(args, client):
     print(client.call("run_scene", scene=args.scene))
 
@@ -193,6 +216,13 @@ def build_parser():
     p.add_argument("--limit", type=int, default=7)
     p.add_argument("--days", type=int, default=7)
     p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("history")
+    p.add_argument("device")
+    p.add_argument("key", help="属性名（如 temperature）或 siid.piid / prop.siid.piid")
+    p.add_argument("--limit", type=int, default=1000)
+    p.add_argument("--days", type=int, default=7)
+    p.set_defaults(func=cmd_history)
 
     p = sub.add_parser("raw")
     p.add_argument("method")

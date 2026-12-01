@@ -123,16 +123,22 @@ void  mijia_free_string(char *text);
 | `list_scenes` | `{}` | 场景数组 |
 | `run_scene` | `{scene}` | 执行结果（scene_id 或唯一名称） |
 | `list_consumables` | `{home_id?}` | 耗材数组（含 `home_id`） |
-| `statistics` | `{did, key, data_type, limit, time_start, time_end}`，或 `{params: [...]}` 批量 | 统计结果 |
-
-`statistics` 的 `key` 是小米侧的「统计上报字段名」：多数型号是 `siid.piid`，
-部分型号（如 `chuangmi.plug.212a01`）要求 `prop.siid.piid`。核心在收到
-`code: -8` 时会自动互换这两种写法重试一次。
+| `statistics` | `{did, key, data_type, limit, time_start, time_end}`，或 `{params: [...]}` 批量 | 聚合统计结果 |
+| `device_data` | `{did, key, type, limit, time_start, time_end}` | 原始属性历史 |
 | `device_info` | `{device}` | 型号 + 属性 / 动作规格 |
 | `get_prop` | `{device, prop}` | `{value}` |
 | `set_prop` | `{device, prop, value}` | `{code, accepted}` |
 | `run_action` | `{device, action, params?}` | `{code, accepted}` |
 | `spec` | `{spec_type}` | 解析后的规格 |
+
+`statistics` 的 `key` 是小米侧的「统计上报字段名」：多数型号是 `siid.piid`，
+部分型号（如 `chuangmi.plug.212a01`）要求 `prop.siid.piid`。核心在收到
+`code: -8` 时会自动互换这两种写法重试一次。统计接口只对米家配置过统计的
+型号开放，未开放时返回 `code: -8`。
+
+`device_data` 对应云端 `user/get_user_device_data`，返回原始上报点，适合温度、
+湿度、亮度、功率等任意数值属性；`key` 使用 `siid.piid`，`type` 通常为 `prop`。
+单次最多返回 1000 个点，时间范围较大时需要分页。
 
 `device` 可以是 `did`，也可以是唯一的设备名；重名时会报错并列出候选 `did`。
 
@@ -168,6 +174,7 @@ python3 cli.py info 客厅灯
 python3 cli.py scenes
 python3 cli.py consumables              # 耗材（滤芯 / 电池等）
 python3 cli.py stats 米家插座 power-consumption --days 90   # 统计，可传属性名或 siid.piid
+python3 cli.py history 温湿度计 temperature --days 7         # 原始历史，任意数值属性
 python3 cli.py raw build_info           # 查看 ABI / 上游 commit
 ```
 
@@ -240,7 +247,9 @@ cargo run -p mijia-web -- /path/to/auth.json
 支持按房间分组的设备卡片、搜索、场景执行、属性读写与动作调用。详情页会按设备类型
 （灯、开关、插座、温湿度计、空调、油烟机、空气炸锅、体重秤、音箱、电视、门铃等）
 选择不同模板，并依据设备实际属性动态生成控制项；未知类型回退到通用模板。
-对开放统计的设备属性，详情页还提供 24 小时 / 7 天 / 30 天的历史曲线。
+对设备实际上报过的数值属性（温度、湿度、亮度、功率等），详情页还提供
+24 小时 / 7 天 / 30 天 / 90 天的历史曲线；耗电量优先使用米家日统计，
+其余属性读取原始上报记录。
 支持 `#device=<did>` 深链与浏览器前进 / 后退。默认只监听 `127.0.0.1`，示例本身没有鉴权，
 不要直接暴露到公网。详见 [`example/README.md`](example/README.md)。
 

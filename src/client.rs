@@ -797,6 +797,16 @@ impl Client {
         }
     }
 
+    /// 设备属性历史记录，对应云端 `user/get_user_device_data`。
+    ///
+    /// 与 [`Client::statistics`] 的按小时/按天聚合不同，这里返回原始上报点，
+    /// 适合温度、湿度、亮度、功率等任意数值属性。参数原样透传，需要
+    /// `did` / `key`（`siid.piid`）/ `type`（通常 `prop`）/
+    /// `time_start` / `time_end` / `limit`。
+    pub fn device_data(&mut self, query: Value) -> Result<Value, String> {
+        self.request("/user/get_user_device_data", query, true)
+    }
+
     pub fn get_props(&mut self, params: Value) -> Result<Value, String> {
         self.request(
             "/miotspec/prop/get",

@@ -581,13 +581,21 @@ function buildPropertySections(device, info, ctx) {
 }
 
 function historyProps(info) {
-  const rank = new Map(HISTORY_NAMES.map((name, index) => [name, index]));
   return (info.properties || [])
-    .filter((prop) => rank.has(prop.name) && readable(prop) && !isAdvanced(prop))
-    .sort((a, b) => rank.get(a.name) - rank.get(b.name));
+    .filter((prop) => readable(prop) && !isAdvanced(prop) && isHistoryNumeric(prop))
+    .sort((a, b) => {
+      const rank = historyRank(a.name) - historyRank(b.name);
+      return rank !== 0 ? rank : a.name.localeCompare(b.name);
+    });
 }
 
-const HISTORY_NAMES = [
+function isHistoryNumeric(prop) {
+  const type = String(prop.type || '').toLowerCase();
+  if (!['uint', 'int', 'float', 'double'].includes(type)) return false;
+  return !(prop.value_list && prop.value_list.length);
+}
+
+const HISTORY_ORDER = [
   'power-consumption',
   'electricity',
   'elec-count',
@@ -606,10 +614,16 @@ const HISTORY_NAMES = [
   'left-time',
 ];
 
+function historyRank(name) {
+  const index = HISTORY_ORDER.indexOf(name);
+  return index < 0 ? HISTORY_ORDER.length : index;
+}
+
 const HISTORY_RANGES = [
-  { key: '24h', label: '24 小时', type: 'stat_hour_v3', days: 1, limit: 24 },
-  { key: '7d', label: '7 天', type: 'stat_day_v3', days: 7, limit: 7 },
-  { key: '30d', label: '30 天', type: 'stat_day_v3', days: 30, limit: 30 },
+  { key: '24h', label: '24 小时', days: 1 },
+  { key: '7d', label: '7 天', days: 7 },
+  { key: '30d', label: '30 天', days: 30 },
+  { key: '90d', label: '90 天', days: 90 },
 ];
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -625,7 +639,9 @@ function svgEl(tag, attrs = {}) {
 function historyTime(timestamp, range) {
   const date = new Date(Number(timestamp) * 1000);
   if (range.key === '24h') {
-    return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:00`;
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mm = String(date.getMinutes()).padStart(2, '0');
+    return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`;
   }
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
@@ -665,6 +681,7 @@ function renderHistoryChart(box, points, prop, range) {
     min -= delta;
     max += delta;
   }
+  if (numeric.every((point) => point.value >= 0)) min = Math.max(0, min);
 
   const t0 = numeric[0].time;
   const t1 = numeric[numeric.length - 1].time;
@@ -770,7 +787,7 @@ function buildHistory(device, info) {
   let request = 0;
   const gen = state.gen;
 
-  const summaryNote = el('span', { class: 'summary-count' }, '按小时 / 天聚合');
+  const summaryNote = el('span', { class: 'summary-count' }, '原始记录 / 日统计');
   const select = el(
     'select',
     { class: 'mini-select history-select', 'aria-label': '历史数据属性' },
@@ -817,7 +834,7 @@ function buildHistory(device, info) {
   const note = el(
     'div',
     { class: 'history-note' },
-    '数据来自米家统计接口；仅部分设备与属性开放历史统计。',
+    '数据来自米家云端；离线设备与未上报的属性可能没有记录。',
   );
   const body = el('div', { class: 'history-body' }, toolbar, chart, note);
   const details = el(
@@ -838,27 +855,30 @@ function buildHistory(device, info) {
     const prop = candidates.find((item) => item.name === select.value) || candidates[0];
     const params = new URLSearchParams({
       prop: prop.name,
-      type: range.type,
       days: String(range.days),
-      limit: String(range.limit),
     });
     if (prop.method) {
-      params.set('key', `prop.${prop.method.siid}.${prop.method.piid}`);
+      params.set('key', `${prop.method.siid}.${prop.method.piid}`);
     }
 
     chart.replaceChildren(el('div', { class: 'history-empty' }, '加载中…'));
     try {
       const data = await api(
-        `/api/devices/${encodeURIComponent(device.did)}/stats?${params.toString()}`,
+        `/api/devices/${encodeURIComponent(device.did)}/history?${params.toString()}`,
       );
       if (seq !== request || gen !== state.gen) return;
       renderHistoryChart(chart, data.points || [], prop, range);
+      const modeLabel = data.mode === 'stats' ? '日统计' : '原始记录';
       summaryNote.textContent = `${range.label} · ${data.count ?? 0} 个数据点`;
-      note.textContent = `键 ${data.key} · 类型 ${data.type}${data.count <= 1 ? ' · 该时间段数据较少' : ''}`;
+      const hints = [];
+      if (data.truncated) hints.push('数据较多，仅显示最近部分');
+      if ((data.count ?? 0) === 0) hints.push('可切换其他属性');
+      if ((data.count ?? 0) === 1) hints.push('该时间段数据较少');
+      note.textContent = `键 ${data.key} · ${modeLabel}${hints.length ? ` · ${hints.join(' · ')}` : ''}`;
     } catch (error) {
       if (seq !== request || gen !== state.gen) return;
       chart.replaceChildren(
-        el('div', { class: 'history-empty error' }, '该属性暂不支持历史统计'),
+        el('div', { class: 'history-empty error' }, '读取历史数据失败'),
       );
       summaryNote.textContent = `${range.label} · 不可用`;
       note.textContent = error.message;

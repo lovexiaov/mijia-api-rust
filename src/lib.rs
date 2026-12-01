@@ -237,6 +237,14 @@ fn dispatch(client: &mut client::Client, method: &str, params: &Value) -> Result
                 .unwrap_or_else(|| params.clone());
             client.statistics(query)
         }
+        "device_data" => {
+            // 原始属性历史，支持 {params: {...}} 或直接传查询对象。
+            let query = params
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| params.clone());
+            client.device_data(query)
+        }
         "get_prop" => device::get_prop(
             client,
             &param_str(params, "device")?,

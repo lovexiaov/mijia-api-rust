@@ -39,7 +39,7 @@ struct AppState {
     /// This in-memory cache lets the list and detail pages paint immediately
     /// with the last known state, then refresh in the background.
     cache: Arc<RwLock<HashMap<String, HashMap<String, Value>>>>,
-    /// `prop` name -> `prop.siid.piid`, used by the statistics endpoint.
+    /// `prop` name -> `siid.piid`, used by the history endpoints.
     keys: Arc<RwLock<HashMap<String, HashMap<String, String>>>>,
 }
 
@@ -69,7 +69,7 @@ impl AppState {
             let siid = prop["method"]["siid"].as_i64();
             let piid = prop["method"]["piid"].as_i64();
             if let (false, Some(siid), Some(piid)) = (name.is_empty(), siid, piid) {
-                map.insert(name.to_string(), format!("prop.{siid}.{piid}"));
+                map.insert(name.to_string(), format!("{siid}.{piid}"));
             }
         }
         if !map.is_empty() {
@@ -250,12 +250,57 @@ struct StatsQuery {
     limit: Option<u32>,
 }
 
+#[derive(Deserialize)]
+struct HistoryQuery {
+    prop: Option<String>,
+    key: Option<String>,
+    #[serde(default = "default_stats_days")]
+    days: i64,
+    limit: Option<u32>,
+    mode: Option<String>,
+}
+
 fn default_stats_type() -> String {
     "stat_day_v3".to_string()
 }
 
 fn default_stats_days() -> i64 {
     7
+}
+
+fn now_secs() -> Result<i64, ApiError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .map_err(|error| ApiError::new(format!("系统时间异常: {error}")))
+}
+
+/// Accept both `prop.5.1` (statistics) and `5.1` (raw device data).
+fn bare_key(key: &str) -> &str {
+    let key = key.trim();
+    key.strip_prefix("prop.").unwrap_or(key)
+}
+
+async fn resolve_key(
+    state: &AppState,
+    device: &str,
+    prop: &str,
+    key: Option<String>,
+) -> Result<String, ApiError> {
+    if let Some(key) = key.filter(|key| !key.trim().is_empty()) {
+        return Ok(bare_key(&key).to_string());
+    }
+    if prop.is_empty() {
+        return Err(ApiError::new("缺少 prop 或 key"));
+    }
+    if let Some(key) = state.key_for(device, prop) {
+        return Ok(key);
+    }
+    let info = call(state, "device_info", json!({ "device": device })).await?;
+    state.remember_keys(device, &info);
+    state
+        .key_for(device, prop)
+        .ok_or_else(|| ApiError::new(format!("设备 {device} 没有属性 {prop}")))
 }
 
 /// The statistics API returns values as strings such as `"[12.5]"`; take the
@@ -296,29 +341,127 @@ fn history_points(raw: &Value) -> Vec<Value> {
     points
 }
 
+fn is_energy_prop(prop: &str) -> bool {
+    matches!(
+        prop,
+        "power-consumption"
+            | "electricity"
+            | "elec-count"
+            | "power-cost"
+            | "water-consumption"
+            | "gas-consumption"
+    )
+}
+
+/// Query `/v2/user/statistics` and normalize its aggregated buckets.
+async fn stats_points(
+    state: &AppState,
+    device: &str,
+    key: &str,
+    days: i64,
+    limit: u32,
+) -> Result<(Vec<Value>, String), ApiError> {
+    let now = now_secs()?;
+    let mut types = if days <= 1 {
+        vec!["stat_hour_v3".to_string(), "stat_day_v3".to_string()]
+    } else {
+        vec!["stat_day_v3".to_string()]
+    };
+    // Older devices use the same type without the `_v3` suffix.
+    for data_type in types.clone() {
+        if let Some(no_v3) = data_type.strip_suffix("_v3") {
+            types.push(no_v3.to_string());
+        }
+    }
+
+    let mut last_error = None;
+    for data_type in types {
+        let params = json!({
+            "did": device,
+            "key": format!("prop.{key}"),
+            "data_type": &data_type,
+            "limit": limit,
+            "time_start": now - days * 86_400,
+            "time_end": now,
+        });
+        match call(state, "statistics", params).await {
+            Ok(raw) => return Ok((history_points(&raw), data_type)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| ApiError::new("没有统计数据")))
+}
+
+/// Query `/user/get_user_device_data` page by page. The cloud caps each
+/// response at 1000 points, so dense properties need multiple pages for
+/// longer ranges.
+async fn raw_points(
+    state: &AppState,
+    device: &str,
+    key: &str,
+    days: i64,
+    limit: u32,
+) -> Result<(Vec<Value>, bool), ApiError> {
+    const MAX_PAGES: usize = 20;
+    let now = now_secs()?;
+    let start = now - days * 86_400;
+    let mut end = now + 60;
+    let mut points = Vec::new();
+    let mut truncated = false;
+
+    for page in 0..MAX_PAGES {
+        let raw = call(
+            state,
+            "device_data",
+            json!({
+                "did": device,
+                "key": key,
+                "type": "prop",
+                "time_start": start,
+                "time_end": end,
+                "limit": limit,
+            }),
+        )
+        .await?;
+        let items = raw.as_array().cloned().unwrap_or_default();
+        if items.is_empty() {
+            break;
+        }
+
+        let mut oldest = end;
+        for item in &items {
+            if let Some(time) = item["time"].as_i64() {
+                oldest = oldest.min(time);
+            }
+        }
+        points.extend(history_points(&Value::Array(items.clone())));
+
+        if oldest <= start || items.len() < limit as usize {
+            break;
+        }
+        if page + 1 == MAX_PAGES {
+            truncated = true;
+            break;
+        }
+        end = oldest - 1;
+    }
+
+    let mut by_time = std::collections::BTreeMap::new();
+    for point in points {
+        if let Some(time) = point["time"].as_i64() {
+            by_time.insert(time, point);
+        }
+    }
+    Ok((by_time.into_values().collect(), truncated))
+}
+
 async fn device_stats(
     State(state): State<AppState>,
     UrlPath(device): UrlPath<String>,
     Query(query): Query<StatsQuery>,
 ) -> ApiResult {
     let prop = query.prop.unwrap_or_default();
-    let key = match query.key.filter(|key| !key.trim().is_empty()) {
-        Some(key) => key,
-        None => {
-            if prop.is_empty() {
-                return Err(ApiError::new("缺少 prop 或 key"));
-            }
-            if let Some(key) = state.key_for(&device, &prop) {
-                key
-            } else {
-                let info = call(&state, "device_info", json!({ "device": &device })).await?;
-                state.remember_keys(&device, &info);
-                state
-                    .key_for(&device, &prop)
-                    .ok_or_else(|| ApiError::new(format!("设备 {device} 没有属性 {prop}")))?
-            }
-        }
-    };
+    let key = resolve_key(&state, &device, &prop, query.key).await?;
 
     let days = query.days.clamp(1, 365);
     let limit = query
@@ -331,15 +474,12 @@ async fn device_stats(
             }
         })
         .clamp(1, 1000);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| ApiError::new(format!("系统时间异常: {error}")))?
-        .as_secs() as i64;
+    let now = now_secs()?;
 
     let mut data_type = query.data_type;
     let params = json!({
         "did": &device,
-        "key": &key,
+        "key": format!("prop.{key}"),
         "data_type": &data_type,
         "limit": limit,
         "time_start": now - days * 86_400,
@@ -354,7 +494,7 @@ async fn device_stats(
                 let fallback = fallback.to_string();
                 let retry = json!({
                     "did": &device,
-                    "key": &key,
+                    "key": format!("prop.{key}"),
                     "data_type": &fallback,
                     "limit": limit,
                     "time_start": now - days * 86_400,
@@ -371,11 +511,68 @@ async fn device_stats(
     Ok(Json(json!({
         "device": device,
         "prop": prop,
-        "key": key,
+        "key": format!("prop.{key}"),
         "type": data_type,
         "days": days,
         "limit": limit,
         "count": points.len(),
+        "points": points,
+    })))
+}
+
+async fn device_history(
+    State(state): State<AppState>,
+    UrlPath(device): UrlPath<String>,
+    Query(query): Query<HistoryQuery>,
+) -> ApiResult {
+    let prop = query.prop.unwrap_or_default();
+    let key = resolve_key(&state, &device, &prop, query.key).await?;
+    let days = query.days.clamp(1, 365);
+    let page_limit = query.limit.unwrap_or(1000).clamp(1, 1000);
+    let mode = query.mode.unwrap_or_else(|| "auto".to_string());
+
+    // Energy properties have meaningful daily aggregates; everything else is
+    // better served by the raw report stream.
+    if mode != "raw" && (mode == "stats" || is_energy_prop(&prop)) {
+        let stats_limit = if days <= 1 {
+            days.saturating_mul(24).min(1000) as u32
+        } else {
+            days as u32
+        };
+        match stats_points(&state, &device, &key, days, stats_limit).await {
+            Ok((points, data_type)) => {
+                if !points.is_empty() || mode == "stats" {
+                    return Ok(Json(json!({
+                        "device": device,
+                        "prop": prop,
+                        "key": key,
+                        "mode": "stats",
+                        "type": data_type,
+                        "days": days,
+                        "count": points.len(),
+                        "truncated": false,
+                        "points": points,
+                    })));
+                }
+            }
+            Err(error) => {
+                if mode == "stats" {
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    let (points, truncated) = raw_points(&state, &device, &key, days, page_limit).await?;
+    Ok(Json(json!({
+        "device": device,
+        "prop": prop,
+        "key": key,
+        "mode": "raw",
+        "type": "prop",
+        "days": days,
+        "count": points.len(),
+        "truncated": truncated,
         "points": points,
     })))
 }
@@ -494,6 +691,7 @@ async fn main() {
         .route("/api/devices", get(list_devices))
         .route("/api/devices/{device}", get(device_info))
         .route("/api/devices/{device}/stats", get(device_stats))
+        .route("/api/devices/{device}/history", get(device_history))
         .route(
             "/api/devices/{device}/props/{prop}",
             get(get_prop).put(set_prop),
@@ -531,4 +729,33 @@ fn resolve_auth_path() -> Option<String> {
         return Some("auth.json".to_string());
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_values_are_normalized() {
+        assert_eq!(first_number("[12.5]"), Some(12.5));
+        assert_eq!(first_number("[0,3]"), Some(0.0));
+        assert_eq!(first_number("[true]"), None);
+
+        let points = history_points(&json!([
+            { "time": 2, "value": "[3.5]" },
+            { "time": 1, "value": "[2]" },
+        ]));
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0]["time"], 1);
+        assert_eq!(points[1]["value"], 3.5);
+    }
+
+    #[test]
+    fn keys_and_energy_modes() {
+        assert_eq!(bare_key("prop.5.1"), "5.1");
+        assert_eq!(bare_key(" 5.1 "), "5.1");
+        assert!(is_energy_prop("power-consumption"));
+        assert!(is_energy_prop("electricity"));
+        assert!(!is_energy_prop("temperature"));
+    }
 }

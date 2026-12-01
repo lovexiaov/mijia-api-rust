@@ -54,24 +54,31 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 设备类型来自 MIoT 规格 `spec_type` 的 category，型号只作为兜底；未知类型统一落到 `generic`。
 没有 `spec_type` 的设备（例如部分手表的运动数据）会显示「读取设备失败」，但不会影响其他设备。
 
-详情页还会按设备实际拥有的属性展示可折叠的「历史数据」卡片，支持 24 小时 / 7 天 / 30 天，
-详见下一节。
+详情页还会按设备实际拥有的数值属性展示可折叠的「历史数据」卡片，支持 24 小时 /
+7 天 / 30 天 / 90 天，详见下一节。
 
 ## 历史数据
 
-历史数据来自核心的 `statistics` 方法（云端 `/v2/user/statistics`），返回的是按小时或
-按天聚合的桶，不是原始采样点：
+历史数据有两个来源，服务端会自动选择：
 
-- 24 小时使用 `stat_hour_v3`，7 天 / 30 天使用 `stat_day_v3`。
-- 前端把属性名（如 `power-consumption`）交给 `/api/devices/{device}/stats`，服务端
-  用设备信息把名称解析成 `prop.{siid}.{piid}`，并缓存解析结果。
-- 如果云端返回 `code: -8`，会去掉 `_v3` 后缀重试一次，兼容旧设备。
-- 返回值里的 `"[0]"` 这类字符串会被归一化成数值，再画成 SVG 折线 / 面积图。
-- 米家统计接口只对部分设备和属性开放；查不到时卡片显示「该属性暂不支持历史统计」，
-  不会留下空白图表。
+- **原始记录**：核心的 `device_data` 方法，对应云端 `user/get_user_device_data`，
+  返回设备真实上报的 `{time, value}` 点，适合温度、湿度、亮度、功率等任意数值属性。
+  单次最多 1000 个点，服务端会按时间向前翻页，直到覆盖整个时间窗口。
+- **日统计**：核心的 `statistics` 方法，对应云端 `/v2/user/statistics`，返回按天
+  聚合的桶。只有米家为型号配置过统计的属性才可用，例如插座的 `power-consumption`。
 
-需要注意：统计接口的可用性由米家云端和设备本身决定，例如本机实测只有部分插座
-开放 `power-consumption`，温湿度计的 `temperature` 会直接返回 `invalid params`。
+前端把属性名交给 `/api/devices/{device}/history`，服务端用设备规格把名称解析成
+`siid.piid` 并缓存：
+
+- 耗电量 / 用电量等能源属性优先用日统计；统计不可用或没有数据时自动回退到原始记录。
+- 其他属性直接查原始记录，24 小时 / 7 天 / 30 天 / 90 天共用一套分页逻辑。
+- 原始值里的 `"[27.2]"` 会归一化成数值，再画成 SVG 折线 / 面积图。
+- 布尔属性（开关状态）和枚举属性（模式、风速）不进入历史候选，避免画出无意义的阶梯线。
+- 没有记录时显示「该时间段没有数据」，并提示可以切换其他属性；不会留下空白图表。
+
+需要注意：云端只保存设备实际上报过的数据。离线设备、未同步的蓝牙温湿度计、
+没有上报的属性都会出现空档；例如本机实测空调离线后最近 30 天没有记录，
+切到 90 天才能看到上一次在线时的数据。
 
 ## 数据加载
 
@@ -96,7 +103,8 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 | `GET` | `/api/health` | `build_info` + `available` |
 | `GET` | `/api/devices` | `list_devices`（已裁剪并附带 `kind` / `state`） |
 | `GET` | `/api/devices/{device}` | `device_info`（附带 `kind` / `values`） |
-| `GET` | `/api/devices/{device}/stats` | `statistics`（查询参数见下） |
+| `GET` | `/api/devices/{device}/history` | `device_data` + `statistics`（自动选择，见下） |
+| `GET` | `/api/devices/{device}/stats` | `statistics`（仅聚合统计） |
 | `GET` | `/api/devices/{device}/props/{prop}` | `get_prop` |
 | `PUT` | `/api/devices/{device}/props/{prop}` | `set_prop`，body `{"value": ...}` |
 | `POST` | `/api/devices/{device}/actions/{action}` | `run_action`，body 可选 `{"params": ...}` |
@@ -105,7 +113,24 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 
 `device` 可以是 `did`，也可以是唯一的设备名。
 
-`/api/devices/{device}/stats` 的查询参数：
+`/api/devices/{device}/history` 的查询参数：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `prop` | — | 属性名，例如 `temperature` |
+| `key` | 自动解析 | 直接指定 `5.1` / `prop.5.1`，可跳过名称解析 |
+| `days` | `7` | 时间窗口，1–365 天 |
+| `limit` | `1000` | 原始记录单页条数，1–1000；服务端会自动翻页 |
+| `mode` | `auto` | `auto` / `raw` / `stats`；`auto` 对能源属性优先用日统计 |
+
+```bash
+curl 'http://127.0.0.1:8787/api/devices/blt.3.17283u0q0ek00/history?prop=temperature&days=30'
+```
+
+响应包含 `mode`（`raw` / `stats`）、解析后的 `key`、`count`、`truncated`，以及归一化后的
+`points`（`time` + 数值 `value` + 原始 `raw`）。
+
+`/api/devices/{device}/stats` 只查聚合统计，查询参数：
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
