@@ -1,672 +1,47 @@
-//! Minimal web console for `mijia-core`.
+//! Web console for `mijia-core`.
 //!
-//! The Rust core owns the protocol; this binary only exposes it over HTTP and
-//! serves one static page. Everything is JSON in / JSON out, the same shape as
-//! the C ABI, so the endpoints map 1:1 to core methods.
+//! The Rust core owns the protocol; this binary exposes it over HTTP and serves
+//! one static page. Everything is JSON in / JSON out, the same shape as the C
+//! ABI, so the endpoints map 1:1 to core methods.
 //!
 //! Run: `cargo run -p mijia-web -- /path/to/auth.json`
 
-use std::collections::HashMap;
+mod api;
+mod assets;
+mod kind;
+mod state;
+
 use std::env;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use axum::extract::{Path as UrlPath, Query, State};
-use axum::http::{header, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::extract::DefaultBodyLimit;
+use axum::http::{header, HeaderName, HeaderValue, StatusCode};
+use axum::routing::get;
+use axum::Router;
 use mijia::Mijia;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use tower_http::catch_panic::CatchPanicLayer;
+use tower_http::compression::CompressionLayer;
+use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::timeout::TimeoutLayer;
+use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
+use tracing::Level;
+use tracing_subscriber::EnvFilter;
 
-const INDEX: &str = include_str!("../index.html");
-const APP_CSS: &str = include_str!("../assets/app.css");
-const CORE_JS: &str = include_str!("../assets/core.js");
-const HEROES_JS: &str = include_str!("../assets/heroes.js");
-const VIEWS_JS: &str = include_str!("../assets/views.js");
-const APP_JS: &str = include_str!("../assets/app.js");
-
-#[derive(Clone)]
-struct AppState {
-    mijia: Arc<Mijia>,
-    /// Last values seen per device/property.
-    ///
-    /// The Xiaomi cloud round-trip is ~0.5s per property, so a cold page would
-    /// otherwise show "—" until the sequential refresh reaches each device.
-    /// This in-memory cache lets the list and detail pages paint immediately
-    /// with the last known state, then refresh in the background.
-    cache: Arc<RwLock<HashMap<String, HashMap<String, Value>>>>,
-    /// `prop` name -> `siid.piid`, used by the history endpoints.
-    keys: Arc<RwLock<HashMap<String, HashMap<String, String>>>>,
-}
-
-impl AppState {
-    fn remember(&self, device: &str, prop: &str, value: Value) {
-        if let Ok(mut cache) = self.cache.write() {
-            cache
-                .entry(device.to_string())
-                .or_default()
-                .insert(prop.to_string(), value);
-        }
-    }
-
-    fn snapshot(&self, device: &str) -> Value {
-        self.cache
-            .read()
-            .ok()
-            .and_then(|cache| cache.get(device).cloned())
-            .map(|values| json!(values))
-            .unwrap_or(Value::Null)
-    }
-
-    fn remember_keys(&self, device: &str, info: &Value) {
-        let mut map = HashMap::new();
-        for prop in info["properties"].as_array().into_iter().flatten() {
-            let name = prop["name"].as_str().unwrap_or("");
-            let siid = prop["method"]["siid"].as_i64();
-            let piid = prop["method"]["piid"].as_i64();
-            if let (false, Some(siid), Some(piid)) = (name.is_empty(), siid, piid) {
-                map.insert(name.to_string(), format!("{siid}.{piid}"));
-            }
-        }
-        if !map.is_empty() {
-            if let Ok(mut keys) = self.keys.write() {
-                keys.insert(device.to_string(), map);
-            }
-        }
-    }
-
-    fn key_for(&self, device: &str, prop: &str) -> Option<String> {
-        self.keys
-            .read()
-            .ok()
-            .and_then(|keys| keys.get(device).and_then(|map| map.get(prop).cloned()))
-    }
-}
-
-type ApiResult = Result<Json<Value>, ApiError>;
-
-struct ApiError(String);
-
-impl ApiError {
-    fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (StatusCode::BAD_REQUEST, Json(json!({ "error": self.0 }))).into_response()
-    }
-}
-
-/// Run a core call on the blocking pool; the core does synchronous HTTP.
-async fn call(state: &AppState, method: &str, params: Value) -> Result<Value, ApiError> {
-    let mijia = Arc::clone(&state.mijia);
-    let method = method.to_string();
-    tokio::task::spawn_blocking(move || mijia.call(&method, &params))
-        .await
-        .map_err(|e| ApiError::new(format!("后台任务失败: {e}")))?
-        .map_err(ApiError::new)
-}
-
-async fn index() -> Response {
-    ([(header::CACHE_CONTROL, "no-store")], Html(INDEX)).into_response()
-}
-
-async fn asset(UrlPath(file): UrlPath<String>) -> Response {
-    let (body, content_type) = match file.as_str() {
-        "app.css" => (APP_CSS, "text/css; charset=utf-8"),
-        "core.js" => (CORE_JS, "text/javascript; charset=utf-8"),
-        "heroes.js" => (HEROES_JS, "text/javascript; charset=utf-8"),
-        "views.js" => (VIEWS_JS, "text/javascript; charset=utf-8"),
-        "app.js" => (APP_JS, "text/javascript; charset=utf-8"),
-        _ => return StatusCode::NOT_FOUND.into_response(),
-    };
-
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body,
-    )
-        .into_response()
-}
-
-/// Coarse device category derived from the MIoT spec type.
-///
-/// The UI uses this to pick a template without having to fetch the full spec
-/// for every device up front. Unknown devices fall back to `generic` and are
-/// still fully usable through the property list.
-fn device_kind(spec_type: &str, model: &str) -> &'static str {
-    let category = spec_type.split(':').nth(3).unwrap_or("");
-
-    match category {
-        "light" => "light",
-        "switch" => "switch",
-        "outlet" | "plug" => "plug",
-        "temperature-humidity-sensor" => "climate-sensor",
-        "air-conditioner" => "air-conditioner",
-        "hood" => "hood",
-        "air-fryer" => "air-fryer",
-        "scale" => "scale",
-        "speaker" => "speaker",
-        "television" => "tv",
-        "video-doorbell" => "doorbell",
-        _ => {
-            let model = model.to_ascii_lowercase();
-            if model.contains("light") {
-                "light"
-            } else if model.contains("aircondition") {
-                "air-conditioner"
-            } else if model.contains("sensor_ht") {
-                "climate-sensor"
-            } else if model.contains("plug") {
-                "plug"
-            } else if model.contains("switch") {
-                "switch"
-            } else if model.contains("fryer") {
-                "air-fryer"
-            } else if model.contains("hood") {
-                "hood"
-            } else if model.contains("scale") {
-                "scale"
-            } else if model.contains("speaker") {
-                "speaker"
-            } else if model.starts_with("xiaomi.tv") {
-                "tv"
-            } else if model.contains("cateye") || model.contains("doorbell") {
-                "doorbell"
-            } else {
-                "generic"
-            }
-        }
-    }
-}
-
-async fn health(State(state): State<AppState>) -> ApiResult {
-    let info = call(&state, "build_info", json!({})).await?;
-    let available = call(&state, "available", json!({})).await?;
-    Ok(Json(json!({
-        "ok": true,
-        "available": available["available"],
-        "version": info["version"],
-        "abi": info["abi"],
-        "upstream_commit": info["upstream_commit"],
-    })))
-}
-
-async fn list_devices(State(state): State<AppState>) -> ApiResult {
-    let devices = call(&state, "list_devices", json!({})).await?;
-    let devices = devices
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|d| {
-            // Only expose what the page needs; the raw record also contains
-            // tokens, MAC addresses and other account metadata.
-            let spec_type = d["spec_type"].as_str().unwrap_or("");
-            let model = d["model"].as_str().unwrap_or("");
-            let did = d["did"].as_str().unwrap_or("");
-            json!({
-                "did": d["did"],
-                "name": d["name"],
-                "model": d["model"],
-                "online": d["isOnline"],
-                "home": d["home"],
-                "room": d["room"],
-                "spec_type": d["spec_type"],
-                "kind": device_kind(spec_type, model),
-                "state": state.snapshot(did),
-            })
-        })
-        .collect::<Vec<_>>();
-    Ok(Json(Value::Array(devices)))
-}
-
-async fn device_info(State(state): State<AppState>, UrlPath(device): UrlPath<String>) -> ApiResult {
-    let mut info = call(&state, "device_info", json!({ "device": &device })).await?;
-    let spec_type = info["spec_type"].as_str().unwrap_or("");
-    let model = info["model"].as_str().unwrap_or("");
-    info["kind"] = json!(device_kind(spec_type, model));
-    info["values"] = state.snapshot(&device);
-    state.remember_keys(&device, &info);
-    Ok(Json(info))
-}
-
-#[derive(Deserialize)]
-struct StatsQuery {
-    prop: Option<String>,
-    key: Option<String>,
-    #[serde(rename = "type", default = "default_stats_type")]
-    data_type: String,
-    #[serde(default = "default_stats_days")]
-    days: i64,
-    limit: Option<u32>,
-}
-
-#[derive(Deserialize)]
-struct HistoryQuery {
-    prop: Option<String>,
-    key: Option<String>,
-    #[serde(default = "default_stats_days")]
-    days: i64,
-    limit: Option<u32>,
-    mode: Option<String>,
-}
-
-fn default_stats_type() -> String {
-    "stat_day_v3".to_string()
-}
-
-fn default_stats_days() -> i64 {
-    7
-}
-
-fn now_secs() -> Result<i64, ApiError> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .map_err(|error| ApiError::new(format!("系统时间异常: {error}")))
-}
-
-/// Accept both `prop.5.1` (statistics) and `5.1` (raw device data).
-fn bare_key(key: &str) -> &str {
-    let key = key.trim();
-    key.strip_prefix("prop.").unwrap_or(key)
-}
-
-async fn resolve_key(
-    state: &AppState,
-    device: &str,
-    prop: &str,
-    key: Option<String>,
-) -> Result<String, ApiError> {
-    if let Some(key) = key.filter(|key| !key.trim().is_empty()) {
-        return Ok(bare_key(&key).to_string());
-    }
-    if prop.is_empty() {
-        return Err(ApiError::new("缺少 prop 或 key"));
-    }
-    if let Some(key) = state.key_for(device, prop) {
-        return Ok(key);
-    }
-    let info = call(state, "device_info", json!({ "device": device })).await?;
-    state.remember_keys(device, &info);
-    state
-        .key_for(device, prop)
-        .ok_or_else(|| ApiError::new(format!("设备 {device} 没有属性 {prop}")))
-}
-
-/// The statistics API returns values as strings such as `"[12.5]"`; take the
-/// first numeric token so the chart does not need to know device-specific
-/// payload shapes.
-fn first_number(text: &str) -> Option<f64> {
-    let mut token = String::new();
-    for ch in text.chars() {
-        if ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.' | 'e' | 'E') {
-            token.push(ch);
-        } else if !token.is_empty() {
-            if let Ok(value) = token.parse::<f64>() {
-                return Some(value);
-            }
-            token.clear();
-        }
-    }
-    token.parse::<f64>().ok()
-}
-
-fn history_points(raw: &Value) -> Vec<Value> {
-    let mut points = raw
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let time = item["time"].as_i64()?;
-            let value = item["value"].clone();
-            let text = value
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| value.to_string());
-            let number = first_number(&text)?;
-            Some(json!({ "time": time, "value": number, "raw": value }))
-        })
-        .collect::<Vec<_>>();
-    points.sort_by_key(|point| point["time"].as_i64().unwrap_or(0));
-    points
-}
-
-fn is_energy_prop(prop: &str) -> bool {
-    matches!(
-        prop,
-        "power-consumption"
-            | "electricity"
-            | "elec-count"
-            | "power-cost"
-            | "water-consumption"
-            | "gas-consumption"
-    )
-}
-
-/// Query `/v2/user/statistics` and normalize its aggregated buckets.
-async fn stats_points(
-    state: &AppState,
-    device: &str,
-    key: &str,
-    days: i64,
-    limit: u32,
-) -> Result<(Vec<Value>, String), ApiError> {
-    let now = now_secs()?;
-    let mut types = if days <= 1 {
-        vec!["stat_hour_v3".to_string(), "stat_day_v3".to_string()]
-    } else {
-        vec!["stat_day_v3".to_string()]
-    };
-    // Older devices use the same type without the `_v3` suffix.
-    for data_type in types.clone() {
-        if let Some(no_v3) = data_type.strip_suffix("_v3") {
-            types.push(no_v3.to_string());
-        }
-    }
-
-    let mut last_error = None;
-    for data_type in types {
-        let params = json!({
-            "did": device,
-            "key": format!("prop.{key}"),
-            "data_type": &data_type,
-            "limit": limit,
-            "time_start": now - days * 86_400,
-            "time_end": now,
-        });
-        match call(state, "statistics", params).await {
-            Ok(raw) => return Ok((history_points(&raw), data_type)),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| ApiError::new("没有统计数据")))
-}
-
-/// Query `/user/get_user_device_data` page by page. The cloud caps each
-/// response at 1000 points, so dense properties need multiple pages for
-/// longer ranges.
-async fn raw_points(
-    state: &AppState,
-    device: &str,
-    key: &str,
-    days: i64,
-    limit: u32,
-) -> Result<(Vec<Value>, bool), ApiError> {
-    const MAX_PAGES: usize = 20;
-    let now = now_secs()?;
-    let start = now - days * 86_400;
-    let mut end = now + 60;
-    let mut points = Vec::new();
-    let mut truncated = false;
-
-    for page in 0..MAX_PAGES {
-        let raw = call(
-            state,
-            "device_data",
-            json!({
-                "did": device,
-                "key": key,
-                "type": "prop",
-                "time_start": start,
-                "time_end": end,
-                "limit": limit,
-            }),
-        )
-        .await?;
-        let items = raw.as_array().cloned().unwrap_or_default();
-        if items.is_empty() {
-            break;
-        }
-
-        let mut oldest = end;
-        for item in &items {
-            if let Some(time) = item["time"].as_i64() {
-                oldest = oldest.min(time);
-            }
-        }
-        points.extend(history_points(&Value::Array(items.clone())));
-
-        if oldest <= start || items.len() < limit as usize {
-            break;
-        }
-        if page + 1 == MAX_PAGES {
-            truncated = true;
-            break;
-        }
-        end = oldest - 1;
-    }
-
-    let mut by_time = std::collections::BTreeMap::new();
-    for point in points {
-        if let Some(time) = point["time"].as_i64() {
-            by_time.insert(time, point);
-        }
-    }
-    Ok((by_time.into_values().collect(), truncated))
-}
-
-async fn device_stats(
-    State(state): State<AppState>,
-    UrlPath(device): UrlPath<String>,
-    Query(query): Query<StatsQuery>,
-) -> ApiResult {
-    let prop = query.prop.unwrap_or_default();
-    let key = resolve_key(&state, &device, &prop, query.key).await?;
-
-    let days = query.days.clamp(1, 365);
-    let limit = query
-        .limit
-        .unwrap_or_else(|| {
-            if query.data_type.contains("hour") {
-                days.saturating_mul(24).min(1000) as u32
-            } else {
-                days as u32
-            }
-        })
-        .clamp(1, 1000);
-    let now = now_secs()?;
-
-    let mut data_type = query.data_type;
-    let params = json!({
-        "did": &device,
-        "key": format!("prop.{key}"),
-        "data_type": &data_type,
-        "limit": limit,
-        "time_start": now - days * 86_400,
-        "time_end": now,
-    });
-    let mut result = call(&state, "statistics", params).await;
-
-    // Older devices use the same statistics type without the `_v3` suffix.
-    if let Err(error) = &result {
-        if error.0.starts_with("code: -8") {
-            if let Some(fallback) = data_type.strip_suffix("_v3") {
-                let fallback = fallback.to_string();
-                let retry = json!({
-                    "did": &device,
-                    "key": format!("prop.{key}"),
-                    "data_type": &fallback,
-                    "limit": limit,
-                    "time_start": now - days * 86_400,
-                    "time_end": now,
-                });
-                result = call(&state, "statistics", retry).await;
-                data_type = fallback;
-            }
-        }
-    }
-
-    let raw = result?;
-    let points = history_points(&raw);
-    Ok(Json(json!({
-        "device": device,
-        "prop": prop,
-        "key": format!("prop.{key}"),
-        "type": data_type,
-        "days": days,
-        "limit": limit,
-        "count": points.len(),
-        "points": points,
-    })))
-}
-
-async fn device_history(
-    State(state): State<AppState>,
-    UrlPath(device): UrlPath<String>,
-    Query(query): Query<HistoryQuery>,
-) -> ApiResult {
-    let prop = query.prop.unwrap_or_default();
-    let key = resolve_key(&state, &device, &prop, query.key).await?;
-    let days = query.days.clamp(1, 365);
-    let page_limit = query.limit.unwrap_or(1000).clamp(1, 1000);
-    let mode = query.mode.unwrap_or_else(|| "auto".to_string());
-
-    // Energy properties have meaningful daily aggregates; everything else is
-    // better served by the raw report stream.
-    if mode != "raw" && (mode == "stats" || is_energy_prop(&prop)) {
-        let stats_limit = if days <= 1 {
-            days.saturating_mul(24).min(1000) as u32
-        } else {
-            days as u32
-        };
-        match stats_points(&state, &device, &key, days, stats_limit).await {
-            Ok((points, data_type)) => {
-                if !points.is_empty() || mode == "stats" {
-                    return Ok(Json(json!({
-                        "device": device,
-                        "prop": prop,
-                        "key": key,
-                        "mode": "stats",
-                        "type": data_type,
-                        "days": days,
-                        "count": points.len(),
-                        "truncated": false,
-                        "points": points,
-                    })));
-                }
-            }
-            Err(error) => {
-                if mode == "stats" {
-                    return Err(error);
-                }
-            }
-        }
-    }
-
-    let (points, truncated) = raw_points(&state, &device, &key, days, page_limit).await?;
-    Ok(Json(json!({
-        "device": device,
-        "prop": prop,
-        "key": key,
-        "mode": "raw",
-        "type": "prop",
-        "days": days,
-        "count": points.len(),
-        "truncated": truncated,
-        "points": points,
-    })))
-}
-
-async fn get_prop(
-    State(state): State<AppState>,
-    UrlPath((device, prop)): UrlPath<(String, String)>,
-) -> ApiResult {
-    let result = call(
-        &state,
-        "get_prop",
-        json!({ "device": &device, "prop": &prop }),
-    )
-    .await?;
-    if let Some(value) = result.get("value") {
-        if !value.is_null() {
-            state.remember(&device, &prop, value.clone());
-        }
-    }
-    Ok(Json(result))
-}
-
-#[derive(Deserialize)]
-struct SetBody {
-    value: Value,
-}
-
-async fn set_prop(
-    State(state): State<AppState>,
-    UrlPath((device, prop)): UrlPath<(String, String)>,
-    Json(body): Json<SetBody>,
-) -> ApiResult {
-    let result = call(
-        &state,
-        "set_prop",
-        json!({ "device": &device, "prop": &prop, "value": &body.value }),
-    )
-    .await?;
-    if result.get("code").and_then(Value::as_i64) == Some(1) {
-        state.remember(&device, &prop, body.value);
-    }
-    Ok(Json(result))
-}
-
-#[derive(Deserialize)]
-struct ActionBody {
-    params: Option<Value>,
-}
-
-async fn run_action(
-    State(state): State<AppState>,
-    UrlPath((device, action)): UrlPath<(String, String)>,
-    body: Option<Json<ActionBody>>,
-) -> ApiResult {
-    let mut payload = json!({ "device": device, "action": action });
-    if let Some(Json(body)) = body {
-        if let Some(params) = body.params {
-            payload["params"] = params;
-        }
-    }
-    Ok(Json(call(&state, "run_action", payload).await?))
-}
-
-async fn list_scenes(State(state): State<AppState>) -> ApiResult {
-    let scenes = call(&state, "list_scenes", json!({})).await?;
-    let scenes = scenes
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| {
-            json!({
-                "scene_id": s["scene_id"],
-                "name": s["name"],
-                "home_id": s["home_id"],
-            })
-        })
-        .collect::<Vec<_>>();
-    Ok(Json(Value::Array(scenes)))
-}
-
-async fn run_scene(State(state): State<AppState>, UrlPath(scene): UrlPath<String>) -> ApiResult {
-    let result = call(&state, "run_scene", json!({ "scene": scene })).await?;
-    Ok(Json(result))
-}
+use state::AppState;
 
 #[tokio::main]
 async fn main() {
+    init_tracing();
+
     if env::args().any(|arg| arg == "-h" || arg == "--help") {
         println!(
             "用法: cargo run -p mijia-web -- [auth.json]\n\n\
              环境变量:\n  MIJIA_AUTH       auth.json 路径（优先级低于命令行参数）\n  \
              MIJIA_WEB_ADDR   监听地址，默认 127.0.0.1:8787\n  \
-             MIJIA_SLEEP      设备操作间隔秒数，默认 0.5"
+             MIJIA_SLEEP      设备操作间隔秒数，默认 0.5\n  \
+             RUST_LOG         日志级别，默认 mijia_web=info,tower_http=info"
         );
         return;
     }
@@ -678,40 +53,88 @@ async fn main() {
         .expect("MIJIA_WEB_ADDR 不是合法的 host:port");
 
     let mijia = Mijia::new(auth.as_deref()).expect("初始化 mijia 失败");
-    let state = AppState {
-        mijia: Arc::new(mijia),
-        cache: Arc::new(RwLock::new(HashMap::new())),
-        keys: Arc::new(RwLock::new(HashMap::new())),
-    };
-
-    let app = Router::new()
-        .route("/", get(index))
-        .route("/assets/{file}", get(asset))
-        .route("/api/health", get(health))
-        .route("/api/devices", get(list_devices))
-        .route("/api/devices/{device}", get(device_info))
-        .route("/api/devices/{device}/stats", get(device_stats))
-        .route("/api/devices/{device}/history", get(device_history))
-        .route(
-            "/api/devices/{device}/props/{prop}",
-            get(get_prop).put(set_prop),
-        )
-        .route("/api/devices/{device}/actions/{action}", post(run_action))
-        .route("/api/scenes", get(list_scenes))
-        .route("/api/scenes/{scene}/run", post(run_scene))
-        .with_state(state);
+    let app = router(AppState::new(mijia));
 
     match &auth {
-        Some(path) => println!("凭证: {path}"),
-        None => println!("凭证: 默认路径 ~/.config/mijia-api/auth.json"),
+        Some(path) => tracing::info!(path, "凭证"),
+        None => tracing::info!("凭证: 默认路径 ~/.config/mijia-api/auth.json"),
     }
-    println!("米家控制台: http://{addr}");
-    println!("提示: 默认只监听本机，不要在未加鉴权的情况下暴露到公网。");
+    tracing::info!(%addr, "米家控制台已启动");
+    tracing::warn!("默认只监听本机，不要在未加鉴权的情况下暴露到公网");
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .unwrap_or_else(|e| panic!("监听 {addr} 失败: {e}"));
-    axum::serve(listener, app).await.expect("web server 退出");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("web server 退出");
+}
+
+fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(assets::index))
+        .route("/assets/{file}", get(assets::asset))
+        .nest("/api", api::router())
+        .fallback(assets::fallback)
+        .with_state(state)
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(CompressionLayer::new())
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(120),
+        ))
+        .layer(CatchPanicLayer::new())
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+                .on_response(DefaultOnResponse::new().level(Level::INFO)),
+        )
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("referrer-policy"),
+            HeaderValue::from_static("no-referrer"),
+        ))
+}
+
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("mijia_web=info,tower_http=info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .compact()
+        .init();
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c().await.expect("监听 Ctrl+C 失败");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("监听 SIGTERM 失败")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    tracing::info!("收到退出信号，正在关闭");
 }
 
 fn resolve_auth_path() -> Option<String> {
@@ -729,33 +152,4 @@ fn resolve_auth_path() -> Option<String> {
         return Some("auth.json".to_string());
     }
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn history_values_are_normalized() {
-        assert_eq!(first_number("[12.5]"), Some(12.5));
-        assert_eq!(first_number("[0,3]"), Some(0.0));
-        assert_eq!(first_number("[true]"), None);
-
-        let points = history_points(&json!([
-            { "time": 2, "value": "[3.5]" },
-            { "time": 1, "value": "[2]" },
-        ]));
-        assert_eq!(points.len(), 2);
-        assert_eq!(points[0]["time"], 1);
-        assert_eq!(points[1]["value"], 3.5);
-    }
-
-    #[test]
-    fn keys_and_energy_modes() {
-        assert_eq!(bare_key("prop.5.1"), "5.1");
-        assert_eq!(bare_key(" 5.1 "), "5.1");
-        assert!(is_energy_prop("power-consumption"));
-        assert!(is_energy_prop("electricity"));
-        assert!(!is_energy_prop("temperature"));
-    }
 }

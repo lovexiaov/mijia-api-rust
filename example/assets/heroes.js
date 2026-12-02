@@ -13,6 +13,7 @@ import {
   toggleProp,
   unitFor,
   writeChoice,
+  writable,
   writePropValue,
   zhLabel,
 } from './core.js';
@@ -664,63 +665,102 @@ export function heroScale(device, info, ctx) {
 }
 
 export function heroSpeaker(device, info, ctx) {
-  const power = findPower(info);
-  const volume = ctx.prop('volume');
-  const mute = ctx.prop('mute-2') || ctx.prop('mute-4');
-  const status = ctx.prop('status');
-  ctx.use(power && power.name, 'volume', 'mute', 'mute-2', 'mute-4', 'status', 'playing-state');
+  const props = info.properties || [];
+  const actions = info.actions || [];
+  const findProp = (name, service) =>
+    props.find((prop) => prop.name === name && (!service || prop.service === service)) ||
+    props.find((prop) => prop.name === name) ||
+    null;
 
-  const hint = status
-    ? el('span', { dataset: { value: 'status' } }, '语音助手')
-    : '语音助手';
+  const volume = findProp('volume', 'speaker');
+  const playing = findProp('playing-state', 'play-control');
+  const status = props.find((prop) => prop.name === 'status' && prop.service !== 'clock') || null;
+  const wake = actions.find((action) => action.name === 'wake-up') || null;
+  // `on` usually belongs to the clock service on Xiaomi speakers, so only fall
+  // back to it when the model has no wake-up action.
+  const power = wake ? null : findPower(info);
+
+  const speakerMutes = props.filter(
+    (prop) => /^mute/.test(prop.name) && prop.service === 'speaker' && writable(prop),
+  );
+  const micMutes = props.filter(
+    (prop) => /^mute/.test(prop.name) && prop.service === 'microphone' && writable(prop),
+  );
+  const mutes = [...speakerMutes, ...micMutes];
+
+  ctx.use(
+    volume && volume.name,
+    playing && playing.name,
+    status && status.name,
+    power && power.name,
+    ...mutes.map((prop) => prop.name),
+  );
+  // Clock-service properties (`on` / `status` / `fault`) are not speaker power.
+  for (const prop of props) {
+    if (prop.service === 'clock' && ['on', 'status', 'fault'].includes(prop.name)) {
+      ctx.use(prop.name);
+    }
+  }
+  if (wake) ctx.usedActions.add(wake.name);
 
   const hero = el('section', {
     class: 'hero hero-speaker',
     dataset: power ? { powerHero: power.name } : {},
   });
 
-  const orb = power
+  let orbOnClick = null;
+  let orbTitle = '小爱音箱';
+  if (wake) {
+    orbTitle = wake.description || '唤醒';
+    orbOnClick = () => runAction(device, wake.name, { refresh: ['playing-state'] });
+  } else if (power) {
+    orbTitle = '开关';
+    orbOnClick = () => toggleProp(device, power.name);
+  }
+  const orb = orbOnClick
     ? el(
         'button',
         {
           class: 'orb',
           type: 'button',
-          title: '开关',
-          dataset: { paintPower: power.name },
-          onclick: () => toggleProp(device, power.name),
+          title: orbTitle,
+          dataset: power ? { paintPower: power.name } : {},
+          onclick: orbOnClick,
         },
         icon('speaker'),
       )
     : el('span', { class: 'orb' }, icon('speaker'));
-  const stateNode = power
-    ? el(
-        'div',
-        {
-          class: 'hero-state',
-          dataset: { boolLabel: power.name, on: '已开启', off: '待机' },
-        },
-        '—',
-      )
-    : el('div', { class: 'hero-state' }, '小爱音箱');
+
+  const stateNode = el('div', { class: 'hero-state' }, '小爱音箱');
+  const hintNode = el('div', { class: 'hero-hint' }, wake ? '语音助手 · 轻触唤醒' : '语音助手');
   hero.append(
-    el(
-      'div',
-      { class: 'hero-power' },
-      orb,
-      el('div', { class: 'orb-text' }, stateNode, el('div', { class: 'hero-hint' }, hint)),
-    ),
+    el('div', { class: 'hero-power' }, orb, el('div', { class: 'orb-text' }, stateNode, hintNode)),
   );
 
-  // `playing-state` stays readable on accounts where `on`/`status` fail, so use
-  // it as a fallback for the power label and orb.
+  // Readable state differs by model: `playing-state` is often unavailable,
+  // while volume and mute keep working, so fall back to those.
   const syncSpeaker = () => {
-    const playingValue = getVal(device.did, 'playing-state');
+    const playingValue = getVal(device.did, playing ? playing.name : 'playing-state');
+    const volumeValue = getVal(device.did, volume ? volume.name : 'volume');
     const powerValue = power ? getVal(device.did, power.name) : undefined;
+    const volumeHint =
+      volumeValue === undefined ? '语音助手' : `语音助手 · 音量 ${volumeValue}%`;
+
     if (isTruthy(playingValue)) {
       stateNode.textContent = '播放中';
+      hintNode.textContent = '语音助手 · 正在播放';
       orb.classList.add('on');
-    } else if (powerValue === undefined && playingValue !== undefined) {
+    } else if (playingValue !== undefined) {
       stateNode.textContent = '待机';
+      hintNode.textContent = volumeHint;
+      orb.classList.remove('on');
+    } else if (powerValue !== undefined) {
+      stateNode.textContent = isTruthy(powerValue) ? '已开启' : '待机';
+      hintNode.textContent = volumeHint;
+      orb.classList.toggle('on', isTruthy(powerValue));
+    } else {
+      stateNode.textContent = '小爱音箱';
+      hintNode.textContent = volumeHint === '语音助手' && wake ? '语音助手 · 轻触唤醒' : volumeHint;
       orb.classList.remove('on');
     }
   };
@@ -728,22 +768,156 @@ export function heroSpeaker(device, info, ctx) {
   syncSpeaker();
 
   if (volume) hero.append(rangeBlock(device, volume, { label: '音量', unit: '%', cls: 'vol' }));
-  if (mute) hero.append(controlRow('', toggleChip(device, mute, '静音', 'volume')));
+
+  if (mutes.length) {
+    const muteLabel = (prop) => {
+      if (prop.service === 'microphone') return '麦克风静音';
+      if (prop.service === 'speaker') return mutes.length > 1 ? '扬声器静音' : '静音';
+      return '静音';
+    };
+    hero.append(
+      controlRow(
+        '',
+        el(
+          'div',
+          { class: 'actions' },
+          ...mutes.map((prop) =>
+            toggleChip(
+              device,
+              prop,
+              muteLabel(prop),
+              prop.service === 'microphone' ? 'mic' : 'volume',
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   const transport = el('div', { class: 'transport' });
   for (const [name, iconName, primary] of [
     ['previous', 'prev', false],
     ['play', 'play', true],
     ['pause', 'pause', false],
+    ['stop', 'stop', false],
     ['next', 'next', false],
   ]) {
-    const def = (info.actions || []).find((action) => action.name === name);
+    const def = actions.find((action) => action.name === name);
     if (!def) continue;
     ctx.usedActions.add(name);
-    transport.append(roundAction(device, def, iconName, ['status', 'playing-state'], primary));
+    transport.append(
+      roundAction(device, def, iconName, ['playing-state', 'status'], primary),
+    );
   }
   if (transport.childElementCount) hero.append(transport);
+
+  const content = [];
+  for (const [name, label, iconName] of [
+    ['play-radio', '电台', 'radio'],
+    ['play-music', '音乐', 'music'],
+  ]) {
+    const def = actions.find((action) => action.name === name);
+    if (!def) continue;
+    ctx.usedActions.add(name);
+    content.push(heroAction(device, def, label, iconName, ['playing-state']));
+  }
+  if (content.length) {
+    hero.append(controlRow('内容', el('div', { class: 'actions' }, ...content)));
+  }
+
+  const voice = voicePanel(device, info, ctx);
+  if (voice) hero.append(voice);
   return hero;
+}
+
+/** Text input for Xiaomi speakers that expose `play-text` / `execute-text-directive`. */
+function voicePanel(device, info, ctx) {
+  const actions = info.actions || [];
+  const acceptsText = (action) =>
+    !Array.isArray(action.in) || action.in.length === 0 || action.in.includes('text-content');
+  const playText = actions.find((action) => action.name === 'play-text' && acceptsText(action));
+  const directive = actions.find(
+    (action) => action.name === 'execute-text-directive' && acceptsText(action),
+  );
+  if (!playText && !directive) return null;
+  for (const action of [playText, directive]) {
+    if (action) ctx.usedActions.add(action.name);
+  }
+
+  const input = el('input', {
+    class: 'voice-input',
+    type: 'text',
+    maxlength: '120',
+    placeholder: '输入要让小爱播报的文字，或一条语音指令',
+    'aria-label': '语音文字',
+  });
+
+  const send = async (action, values) => {
+    const text = input.value.trim();
+    if (!text) {
+      input.focus();
+      return;
+    }
+    const ok = await runAction(device, action.name, {
+      params: { in: values(text) },
+      refresh: ['playing-state', 'status'],
+    });
+    if (ok) {
+      input.value = '';
+      input.focus();
+    }
+  };
+
+  const buttons = el('div', { class: 'voice-actions' });
+  if (playText) {
+    buttons.append(
+      el(
+        'button',
+        {
+          class: 'action-btn',
+          type: 'button',
+          title: playText.description || '播报',
+          onclick: () => send(playText, (text) => [text]),
+        },
+        icon('volume'),
+        '播报',
+      ),
+    );
+  }
+  if (directive) {
+    buttons.append(
+      el(
+        'button',
+        {
+          class: 'action-btn',
+          type: 'button',
+          title: directive.description || '执行指令',
+          onclick: () => send(directive, (text) => [text, 0]),
+        },
+        icon('sparkles'),
+        '执行指令',
+      ),
+    );
+  }
+
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    if (playText) send(playText, (text) => [text]);
+    else if (directive) send(directive, (text) => [text, 0]);
+  });
+
+  return el(
+    'div',
+    { class: 'voice-block' },
+    el(
+      'div',
+      { class: 'voice-head' },
+      el('span', {}, '语音'),
+      el('span', { class: 'voice-hint' }, '文字播报 / 自然语言指令'),
+    ),
+    el('div', { class: 'voice-form' }, input, buttons),
+  );
 }
 
 export function heroTv(device, info, ctx) {

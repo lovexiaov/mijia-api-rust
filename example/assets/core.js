@@ -245,7 +245,7 @@ export const PRIMARY = {
   hood: ['on-2', 'on-4'],
   'air-fryer': ['status'],
   scale: ['weight-result', 'status'],
-  speaker: ['playing-state', 'on', 'status'],
+  speaker: ['volume', 'playing-state'],
   tv: ['state-playing'],
   doorbell: ['motion-detection', 'night-shot'],
 };
@@ -526,7 +526,9 @@ export function setValue(did, name, value) {
 
 export function isOn(did) {
   const values = valuesOf(did);
-  return ['on', 'on-2', 'state-playing'].some((name) => isTruthy(values.get(name)));
+  return ['on', 'on-2', 'state-playing', 'playing-state'].some((name) =>
+    isTruthy(values.get(name)),
+  );
 }
 
 export function summaryFor(device) {
@@ -599,15 +601,11 @@ export function summaryFor(device) {
     }
     case 'speaker': {
       const playing = values.get('playing-state');
-      if (isTruthy(playing)) return '播放中';
-      const on = values.get('on');
-      if (on === undefined) {
-        const status = fmt('status');
-        return status || '点击查看';
-      }
-      if (!isTruthy(on)) return '待机';
+      if (playing !== undefined) return isTruthy(playing) ? '播放中' : '待机';
       const volume = withUnit('volume');
-      return volume ? `音量 ${volume}` : '已开启';
+      if (volume) return `音量 ${volume}`;
+      const status = fmt('status');
+      return status || '语音助手';
     }
     case 'tv': {
       const playing = values.get('state-playing');

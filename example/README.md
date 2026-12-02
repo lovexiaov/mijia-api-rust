@@ -42,14 +42,21 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 | `hood` | 开关、风速、延时关机 |
 | `air-fryer` | 状态、目标温度 / 时长、开始 / 暂停 / 继续 / 取消 |
 | `scale` | 体重、状态、电量 |
-| `speaker` | 开关 / 播放状态、音量、静音、上一首 / 播放 / 暂停 / 下一首 |
+| `speaker` | 唤醒 / 播放状态、音量、扬声器与麦克风静音、播放控制、电台 / 音乐、文字播报 / 指令 |
 | `tv` | 播放状态、音量、静音、方向键与播放键 |
 | `doorbell` | 移动侦测、夜视、省电模式 |
 | `generic` | 设备信息兜底，属性与动作仍然完整可用 |
 
 模板之外，详情页还会根据设备实际拥有的属性生成「控制 / 状态」列表：`w` 属性渲染为开关、
 枚举、数字或文本控件，`r` 属性可以单独读取；命令式或调试属性收进「高级 / 调试属性」。
-需要参数才能调用的动作（例如 `seek`、`play-text`、`update-user`）暂不展示，避免调用必然失败。
+需要参数的动作会在模板内提供输入框（例如音箱的 `play-text` / `execute-text-directive`），
+其余尚未适配的参数动作仍不展示，避免调用必然失败。
+
+音箱模板会读取规格里的 `service` 元数据，把 `speaker` 服务的静音显示为「扬声器静音」、
+`microphone` 服务显示为「麦克风静音」，两者互不混淆；`wake-up` 存在时用唤醒作为主操作，
+否则才回退到电源开关。时钟服务的 `on` / `status` / `fault` 不会被当作音箱开关。
+模板还提供 `play-text`（文字播报）与 `execute-text-directive`（自然语言指令）输入框，
+以及电台 / 音乐快捷入口；`playing-state` 或音量不可读时仍能正常展示可用的控制项。
 
 设备类型来自 MIoT 规格 `spec_type` 的 category，型号只作为兜底；未知类型统一落到 `generic`。
 没有 `spec_type` 的设备（例如部分手表的运动数据）会显示「读取设备失败」，但不会影响其他设备。
@@ -94,12 +101,13 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 
 ## HTTP 接口
 
-所有接口返回 JSON；失败时返回 `400` + `{"error": "..."}`。
+所有接口返回 JSON；失败时返回对应状态码（`400` / `404` / `500` / `502`）+ `{"error": "..."}`。
 
 | 方法 | 路径 | 对应核心方法 |
 | --- | --- | --- |
 | `GET` | `/` | 应用页面 |
 | `GET` | `/assets/{file}` | `app.css` / `core.js` / `heroes.js` / `views.js` / `app.js` |
+| `GET` | `/api` | 接口索引与版本信息 |
 | `GET` | `/api/health` | `build_info` + `available` |
 | `GET` | `/api/devices` | `list_devices`（已裁剪并附带 `kind` / `state`） |
 | `GET` | `/api/devices/{device}` | `device_info`（附带 `kind` / `values`） |
@@ -159,6 +167,14 @@ curl -X PUT http://127.0.0.1:8787/api/devices/主卧灯/props/brightness \
 - `Mijia::call` 是同步的（核心内部用 `ureq`），HTTP handler 里通过
   `tokio::task::spawn_blocking` 调用，避免阻塞异步 runtime。
 - 核心用 `Mutex<Client>` 串行化请求，因此 `Arc<Mijia>` 可以安全共享。
+- 路由按职责拆成 `state` / `api` / `assets` / `kind` 四个模块：
+  `state` 负责共享状态与统一错误，`api` 只做 JSON 映射，`assets` 在编译期嵌入前端，
+  `kind` 从 `spec_type` 推导设备模板。
+- HTTP 层使用 `tower-http`：gzip / brotli 压缩、120 秒超时、panic 捕获、请求追踪、
+  安全响应头（`nosniff` / `X-Frame-Options` / `Referrer-Policy`）与 64 KiB 请求体上限。
+  `/api` 返回接口索引，未知 `/api/*` 返回 JSON 404，其余路径返回普通 404。
+- 使用 `tracing` + `tracing-subscriber` 输出带 latency / status 的请求日志；
+  监听 Ctrl+C 与 SIGTERM 后优雅退出。
 - `/api/devices` 只返回 `did` / 名称 / 型号 / 在线状态 / 房间 / 类型 / 缓存值，
   不把原始记录里的 `token`、`mac` 等字段透给浏览器。
 - 静态资源在编译期 `include_str!` 进二进制；`/assets/*` 与首页都发送

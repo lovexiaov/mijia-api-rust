@@ -588,6 +588,32 @@ input[type="range"].range.vol::-moz-range-thumb { border-color: #1677ff; }
 .chip-toggle .icon { width: 15px; height: 15px; }
 .chip-toggle.active { background: var(--accent-soft); border-color: #bfdbfe; color: var(--accent); font-weight: 600; }
 
+.voice-block { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(17, 24, 39, 0.07); }
+.voice-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.voice-hint { font-size: 11px; }
+.voice-form { display: flex; align-items: center; gap: 8px; }
+.voice-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(17, 24, 39, 0.1);
+  background: rgba(255, 255, 255, 0.85);
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+}
+.voice-input:focus { outline: none; border-color: #bfdbfe; box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.1); }
+.voice-actions { display: flex; flex: none; gap: 8px; }
+
 .transport { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 20px; }
 .round-btn {
   width: 48px;
@@ -911,6 +937,10 @@ input[type="range"].range.vol::-moz-range-thumb { border-color: #1677ff; }
   .mini-select { max-width: 116px; }
   .remote { grid-template-columns: 1fr; justify-items: center; }
   .remote-side { flex-direction: row; justify-content: center; flex-wrap: wrap; }
+  .voice-form { flex-wrap: wrap; }
+  .voice-input { flex-basis: 100%; }
+  .voice-actions { width: 100%; }
+  .voice-actions .action-btn { flex: 1; justify-content: center; }
   .scene-card { min-width: 140px; }
 }
 

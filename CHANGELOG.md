@@ -26,6 +26,12 @@
   7 天 / 30 天 / 90 天。温度、湿度、亮度、功率等任意数值属性使用原始上报点并按
   1000 条/页自动翻页；耗电量等能源属性优先使用日统计，失败时回退原始记录。
   自动解析 `siid.piid`、归一化聚合值，并为无记录/离线设备给出明确提示。
+- `example/` 音箱模板：区分 `speaker` / `microphone` 静音，提供唤醒、音量、
+  播放 / 暂停 / 结束 / 上一首 / 下一首、电台 / 音乐、文字播报与自然语言指令。
+  规格解析新增 `service` 元数据与动作 `in` / `out` 参数名（去重后解析为最终属性名）。
+- `example/` HTTP 层：路由拆分为 `state` / `api` / `assets` / `kind` 模块，
+  使用 `tower-http` 增加压缩、超时、panic 捕获、请求追踪与安全响应头，
+  支持 SIGTERM / Ctrl+C 优雅退出、64 KiB 请求体上限、`/api` 索引与 JSON 404。
 - `.github/workflows/release.yml`：打 tag 后在各原生 runner 构建并发布产物。
 
 ### Fixed

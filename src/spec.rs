@@ -60,6 +60,7 @@ pub fn parse(spec_type: &str, content: &Value) -> Value {
 
             properties.push(json!({
                 "name": short_name(prop["type"].as_str().unwrap_or("")),
+                "service": short_name(svc_type),
                 "description": description(&prop),
                 "type": value_type,
                 "rw": rw,
@@ -73,7 +74,10 @@ pub fn parse(spec_type: &str, content: &Value) -> Value {
             let aiid = act["iid"].as_i64().unwrap_or(0);
             actions.push(json!({
                 "name": short_name(act["type"].as_str().unwrap_or("")),
+                "service": short_name(svc_type),
                 "description": description(&act),
+                "in": action_param_keys(&act, "in", siid),
+                "out": action_param_keys(&act, "out", siid),
                 "method": { "siid": siid, "aiid": aiid },
             }));
         }
@@ -81,6 +85,7 @@ pub fn parse(spec_type: &str, content: &Value) -> Value {
 
     dedup(&mut properties, "piid");
     dedup(&mut actions, "aiid");
+    resolve_action_params(&mut actions, &properties);
 
     json!({
         "version": 2,
@@ -89,6 +94,48 @@ pub fn parse(spec_type: &str, content: &Value) -> Value {
         "properties": properties,
         "actions": actions,
     })
+}
+
+/// Action `in` / `out` entries refer to property `iid`s in the same service.
+/// Keep a stable `siid.piid` key here and resolve it to the final property
+/// name after duplicate names have been deduped.
+fn action_param_keys(act: &Value, key: &str, siid: i64) -> Vec<String> {
+    act[key]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| item.as_i64())
+        .map(|piid| format!("{siid}.{piid}"))
+        .collect()
+}
+
+fn resolve_action_params(actions: &mut [Value], properties: &[Value]) {
+    let names = properties
+        .iter()
+        .filter_map(|prop| {
+            let siid = prop["method"]["siid"].as_i64()?;
+            let piid = prop["method"]["piid"].as_i64()?;
+            let name = prop["name"].as_str()?;
+            Some((format!("{siid}.{piid}"), name.to_string()))
+        })
+        .collect::<HashMap<_, _>>();
+
+    for action in actions {
+        for key in ["in", "out"] {
+            let Some(items) = action[key].as_array().cloned() else {
+                continue;
+            };
+            let resolved = items
+                .into_iter()
+                .map(|item| {
+                    let key = item.as_str().unwrap_or("");
+                    json!(names.get(key).cloned().unwrap_or_else(|| key.to_string()))
+                })
+                .collect::<Vec<_>>();
+            action[key] = Value::Array(resolved);
+        }
+    }
 }
 
 fn short_name(urn: &str) -> &str {
@@ -134,4 +181,79 @@ fn count_names(items: &[Value]) -> HashMap<String, usize> {
         *counts.entry(name).or_insert(0) += 1;
     }
     counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_params_resolve_to_final_property_names() {
+        let content = json!({
+            "description": "Speaker",
+            "services": [
+                {
+                    "iid": 2,
+                    "type": "urn:miot-spec-v2:service:speaker:0000781C:test:1",
+                    "properties": [
+                        {
+                            "iid": 1,
+                            "type": "urn:miot-spec-v2:property:volume:00000034:test:1",
+                            "format": "uint8",
+                            "access": ["read", "write"],
+                            "value-range": [0, 100, 1]
+                        }
+                    ],
+                    "actions": []
+                },
+                {
+                    "iid": 4,
+                    "type": "urn:miot-spec-v2:service:microphone:00007826:test:1",
+                    "properties": [
+                        {
+                            "iid": 1,
+                            "type": "urn:miot-spec-v2:property:mute:0000001A:test:1",
+                            "format": "bool",
+                            "access": ["read", "write"]
+                        }
+                    ],
+                    "actions": []
+                },
+                {
+                    "iid": 5,
+                    "type": "urn:miot-spec-v2:service:intelligent-speaker:0000789B:test:1",
+                    "properties": [
+                        {
+                            "iid": 1,
+                            "type": "urn:miot-spec-v2:property:text-content:00000038:test:1",
+                            "format": "string",
+                            "access": []
+                        },
+                        {
+                            "iid": 2,
+                            "type": "urn:miot-spec-v2:property:silent-execution:00000039:test:1",
+                            "format": "bool",
+                            "access": []
+                        }
+                    ],
+                    "actions": [
+                        {
+                            "iid": 4,
+                            "type": "urn:miot-spec-v2:action:execute-text-directive:00002842:test:1",
+                            "description": "Execute Text Directive",
+                            "in": [1, 2],
+                            "out": []
+                        }
+                    ]
+                }
+            ]
+        });
+
+        let parsed = parse("urn:miot-spec-v2:device:speaker:0000A015:test:1", &content);
+        assert_eq!(parsed["properties"][1]["service"], "microphone");
+        let action = &parsed["actions"][0];
+        assert_eq!(action["service"], "intelligent-speaker");
+        assert_eq!(action["in"], json!(["text-content", "silent-execution"]));
+        assert_eq!(action["out"], json!([]));
+    }
 }
