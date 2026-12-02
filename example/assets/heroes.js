@@ -8,7 +8,7 @@ import {
   icon,
   isTruthy,
   labelOfItem,
-  readMany,
+  readProp,
   runAction,
   state,
   toast,
@@ -1393,18 +1393,43 @@ export function heroDoorbell(device, info, ctx) {
 
   // Many accounts never report these properties, so keep the rows (and a
   // manual refresh) instead of leaving the card almost empty.
+  const refreshNames = ['motion-detection', 'night-shot', 'eco'];
+  const refreshText = el('span', {}, '刷新状态');
   const refresh = el(
     'button',
     {
       class: 'action-btn',
       type: 'button',
       onclick: async () => {
-        await readMany(device, ['motion-detection', 'night-shot', 'eco']);
-        toast('已刷新门铃状态', false, 1600);
+        if (refresh.disabled) return;
+        refresh.disabled = true;
+        refreshText.textContent = '刷新中…';
+        try {
+          let updated = 0;
+          for (const name of refreshNames) {
+            if (!state.selected || state.selected.did !== device.did) return;
+            const value = await readProp(device, name);
+            if (value !== undefined) updated += 1;
+          }
+          if (updated === refreshNames.length) {
+            toast('门铃状态已更新', false, 1600);
+            return;
+          }
+          // Battery cameras sleep; a failed read usually still wakes them, so
+          // ask the user to tap again rather than blocking for a slow retry.
+          toast(
+            `已更新 ${updated}/${refreshNames.length} 项，设备休眠时可能超时，可稍后再试`,
+            true,
+            3200,
+          );
+        } finally {
+          refresh.disabled = false;
+          refreshText.textContent = '刷新状态';
+        }
       },
     },
     icon('refresh'),
-    '刷新状态',
+    refreshText,
   );
   hero.append(controlRow('', el('div', { class: 'actions' }, refresh)));
 
