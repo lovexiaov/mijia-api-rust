@@ -25,7 +25,7 @@ Add `swift/` as a local package:
 ```swift
 // Package.swift of your app
 dependencies: [
-    .package(name: "Mijia", path: "../mijia-core-0.1.0-ios/swift"),
+    .package(name: "Mijia", path: "../mijia-core-0.2.0-ios/swift"),
 ],
 targets: [
     .target(name: "App", dependencies: [.product(name: "Mijia", package: "Mijia")]),

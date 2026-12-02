@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 
 - `list_consumables`：耗材列表，对应上游 `get_consumable_items`。
@@ -61,5 +63,6 @@
 - macOS 27 工具链兼容：修复 `ld64` 生成的字符串池未对齐导致 `dlopen` 失败的问题。
 - 跨平台：Unix 使用 `localtime_r` 读取 DST，Windows 回退为无 DST。
 
-[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.0
 [0.1.0]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.1.0
