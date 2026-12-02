@@ -59,6 +59,8 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 电台 / 音乐时会先唤醒音箱再取消扬声器静音，避免休眠中的设备忽略静音写入。
 模板还提供 `play-text`（文字播报）与 `execute-text-directive`（自然语言指令）输入框，
 以及电台 / 音乐快捷入口；`playing-state` 或音量不可读时仍能正常展示可用的控制项。
+部分型号（如 L05C）读不到 `playing-state`，主播放按钮在没有播放证据时会直接启动
+`play-music`，本地暂停后再按播放则用 `play` 继续；`stop` 被设备拒绝时会自动回退到暂停。
 
 设备类型来自 MIoT 规格 `spec_type` 的 category，型号只作为兜底；未知类型统一落到 `generic`。
 没有 `spec_type` 的设备（例如部分手表的运动数据）会显示「读取设备失败」，但不会影响其他设备。

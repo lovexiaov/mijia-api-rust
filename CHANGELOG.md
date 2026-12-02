@@ -38,6 +38,9 @@
 
 - 统计接口自动兼容 `siid.piid` / `prop.siid.piid` 两种 key 写法，
   修复 `chuangmi.plug.212a01` 等型号返回 `code: -8 invalid params` 的问题。
+- 修复部分型号（如 `xiaomi.wifispeaker.l05c`）读不到 `playing-state` 时主播放按钮
+  无效的问题：没有播放证据时改用 `play-music` 启动，本地暂停后再按播放用 `play`
+  继续；`stop` 返回 `-704220008` 时自动回退到暂停。
 - 音箱静音状态更明显：静音时显示提示条、主状态改为「已静音」，播放 / 播报 /
   电台 / 音乐前会自动取消扬声器静音，避免出现「点了播放却没声音」。
 

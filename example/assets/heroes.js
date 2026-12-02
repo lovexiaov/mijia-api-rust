@@ -263,22 +263,6 @@ function heroAction(device, def, label, iconName, refresh = [], cls = '', before
   );
 }
 
-function roundAction(device, def, iconName, refresh, primary = false, before = null) {
-  return el(
-    'button',
-    {
-      class: `round-btn ${primary ? 'primary' : ''}`.trim(),
-      type: 'button',
-      title: def.description || def.name,
-      onclick: async () => {
-        if (before) await before();
-        return runAction(device, def.name, { refresh });
-      },
-    },
-    icon(iconName),
-  );
-}
-
 function updateComfort(device) {
   const node = document.querySelector('[data-comfort]');
   if (!node) return;
@@ -839,6 +823,15 @@ export function heroSpeaker(device, info, ctx) {
     );
   }
 
+  const playMusic = actions.find((action) => action.name === 'play-music') || null;
+  const pauseAction = actions.find((action) => action.name === 'pause') || null;
+  let paused = false;
+  const transportRefresh = ['playing-state', 'status'];
+  const startPlayback = async () => {
+    await ensureAudible();
+    paused = false;
+  };
+
   const transport = el('div', { class: 'transport' });
   for (const [name, iconName, primary] of [
     ['previous', 'prev', false],
@@ -850,14 +843,61 @@ export function heroSpeaker(device, info, ctx) {
     const def = actions.find((action) => action.name === name);
     if (!def) continue;
     ctx.usedActions.add(name);
+
+    let title = def.description || def.name;
+    let onClick = () => runAction(device, def.name, { refresh: transportRefresh });
+    if (name === 'play') {
+      title = playMusic ? '播放 / 继续' : def.description || '播放';
+      onClick = async () => {
+        const wasPaused = paused;
+        await startPlayback();
+        const playingValue = playing ? getVal(device.did, playing.name) : undefined;
+        // L05C cannot report playing-state and its `play` action only resumes
+        // an existing session; start the default music source instead when we
+        // have no evidence that something is already playing.
+        const startMusic = playMusic && !wasPaused && !isTruthy(playingValue);
+        paused = false;
+        await runAction(device, startMusic ? playMusic.name : def.name, {
+          refresh: transportRefresh,
+        });
+      };
+    } else if (name === 'pause') {
+      onClick = async () => {
+        paused = true;
+        await runAction(device, def.name, { refresh: transportRefresh });
+      };
+    } else if (name === 'stop') {
+      onClick = async () => {
+        const ok = await runAction(device, def.name, {
+          quiet: true,
+          quietError: true,
+          refresh: transportRefresh,
+        });
+        if (ok) {
+          paused = false;
+          toast('已结束播放');
+          return;
+        }
+        // Several Xiaomi speakers reject `stop` with -704220008; pausing is
+        // the documented fallback and still silences playback.
+        paused = true;
+        const pausedOk = pauseAction
+          ? await runAction(device, pauseAction.name, { quiet: true })
+          : false;
+        toast(pausedOk ? '该型号不支持结束播放，已暂停' : '结束播放失败', !pausedOk);
+      };
+    }
+
     transport.append(
-      roundAction(
-        device,
-        def,
-        iconName,
-        ['playing-state', 'status'],
-        primary,
-        name === 'play' ? ensureAudible : null,
+      el(
+        'button',
+        {
+          class: `round-btn ${primary ? 'primary' : ''}`.trim(),
+          type: 'button',
+          title,
+          onclick: onClick,
+        },
+        icon(iconName),
       ),
     );
   }
@@ -871,13 +911,13 @@ export function heroSpeaker(device, info, ctx) {
     const def = actions.find((action) => action.name === name);
     if (!def) continue;
     ctx.usedActions.add(name);
-    content.push(heroAction(device, def, label, iconName, ['playing-state'], '', ensureAudible));
+    content.push(heroAction(device, def, label, iconName, ['playing-state'], '', startPlayback));
   }
   if (content.length) {
     hero.append(controlRow('内容', el('div', { class: 'actions' }, ...content)));
   }
 
-  const voice = voicePanel(device, info, ctx, ensureAudible);
+  const voice = voicePanel(device, info, ctx, startPlayback);
   if (voice) hero.append(voice);
   return hero;
 }

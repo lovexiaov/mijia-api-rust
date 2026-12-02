@@ -752,7 +752,7 @@ export async function runAction(device, name, options = {}) {
     }
     return true;
   } catch (error) {
-    toast(`${label}: ${error.message}`, true);
+    if (!options.quietError) toast(`${label}: ${error.message}`, true);
     return false;
   }
 }
