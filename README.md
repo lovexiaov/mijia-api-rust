@@ -128,14 +128,15 @@ void  mijia_free_string(char *text);
 | `device_info` | `{device}` | 型号 + 属性 / 动作规格 |
 | `get_prop` | `{device, prop}` | `{value}` |
 | `set_prop` | `{device, prop, value}` | `{code, accepted}` |
-| `run_action` | `{device, action, params?}` | `{code, accepted}` |
+| `run_action` | `{device, action, params?}` | `{code, accepted, out?}` |
 | `spec` | `{spec_type}` | 解析后的规格 |
 
 `device_info` 与 `spec` 返回的每个属性都带 `service` 和 `{siid, piid}`；每个动作带
 `service`、`{siid, aiid}` 以及解析后的 `in` / `out` 参数名。这样同名属性可以按服务区分，
 例如音箱的 `speaker` 静音与 `microphone` 静音；需要参数的动作也能知道该传哪些字段。
-`run_action` 的 `params` 既可以传数组（作为 `value`），也可以传对象（合并进请求，
-例如 `{"in": ["要播报的文字"]}`）。
+`run_action` 的 `params` 既可以传数组（作为 `value`，例如
+`["要播报的文字"]`），也可以传对象（合并进请求）。带出参的动作会把小米返回的
+`out` 一并带回（如电视 `message-router post` 的文字指令响应）。
 
 `statistics` 的 `key` 是小米侧的「统计上报字段名」：多数型号是 `siid.piid`，
 部分型号（如 `chuangmi.plug.212a01`）要求 `prop.siid.piid`。核心在收到

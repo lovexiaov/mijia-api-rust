@@ -197,7 +197,7 @@ const ACTION_LABELS = {
   play: '播放',
   pause: '暂停',
   stop: '停止播放',
-  post: '投屏',
+  post: '发送指令',
   previous: '上一首',
   next: '下一首',
   seek: '播放进度',
@@ -739,7 +739,7 @@ export async function runAction(device, name, options = {}) {
   const def = state.actions.get(name);
   const label = def ? actionLabel(def) : humanize(name);
   try {
-    await api(
+    const result = await api(
       `/api/devices/${encodeURIComponent(device.did)}/actions/${encodeURIComponent(name)}`,
       { method: 'POST', body: JSON.stringify(options.params ? { params: options.params } : {}) },
     );
@@ -751,7 +751,9 @@ export async function runAction(device, name, options = {}) {
         for (const prop of refresh) readProp(device, prop);
       }, 900);
     }
-    return true;
+    // Actions such as `message-router post` / `play-text` return their result
+    // in `out`; keep it so callers can display the response.
+    return result && typeof result === 'object' ? result : true;
   } catch (error) {
     if (!options.quietError) toast(`${label}: ${error.message}`, true);
     return false;

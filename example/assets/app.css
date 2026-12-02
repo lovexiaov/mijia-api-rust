@@ -641,6 +641,18 @@ input[type="range"].range.vol::-moz-range-thumb { border-color: #1677ff; }
 }
 .voice-input:focus { outline: none; border-color: #bfdbfe; box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.1); }
 .voice-actions { display: flex; flex: none; gap: 8px; }
+.command-response {
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.command-response[hidden] { display: none; }
 
 .transport { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 20px; }
 .round-btn {

@@ -185,7 +185,22 @@ pub fn run_action(
     }
 
     client.sleep();
-    Ok(json!({ "code": code, "accepted": code == 1 }))
+    Ok(action_payload(&result))
+}
+
+/// Normalise an action response for callers.
+///
+/// Some actions (`message-router post`, `play-text`, ...) return their result
+/// in `out`; without it the console can only show "已执行" and has no way to
+/// display the response. Keep `code` / `accepted` for every action so existing
+/// callers are unaffected.
+fn action_payload(result: &Value) -> Value {
+    let code = result["code"].as_i64().unwrap_or(0);
+    let mut payload = json!({ "code": code, "accepted": code == 1 });
+    if let Some(out) = result.get("out") {
+        payload["out"] = out.clone();
+    }
+    payload
 }
 
 fn coerce(prop: &Value, value: &Value) -> Result<Value, String> {
@@ -263,5 +278,25 @@ fn error_message(code: i64) -> &'static str {
         -704220035 => "Action参数错误",
         -704220043 => "Property值错误",
         _ => "未知错误",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_payload_keeps_outputs() {
+        let result = json!({ "code": 0, "out": ["ok", 1] });
+        assert_eq!(
+            action_payload(&result),
+            json!({ "code": 0, "accepted": false, "out": ["ok", 1] })
+        );
+
+        let result = json!({ "code": 1 });
+        assert_eq!(
+            action_payload(&result),
+            json!({ "code": 1, "accepted": true })
+        );
     }
 }
