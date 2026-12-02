@@ -131,7 +131,14 @@ function segmented(device, prop) {
   return row;
 }
 
-function toggleChip(device, prop, label, iconName) {
+function toggleChip(device, prop, label, iconName, labels = {}) {
+  const content = labels.on
+    ? el(
+        'span',
+        { dataset: { boolLabel: prop.name, on: labels.on, off: labels.off || label } },
+        label,
+      )
+    : label;
   return el(
     'button',
     {
@@ -141,7 +148,7 @@ function toggleChip(device, prop, label, iconName) {
       onclick: () => toggleProp(device, prop.name),
     },
     iconName ? icon(iconName) : null,
-    label,
+    content,
   );
 }
 
@@ -239,27 +246,33 @@ function rangeBlock(device, prop, options = {}) {
   return block;
 }
 
-function heroAction(device, def, label, iconName, refresh = [], cls = '') {
+function heroAction(device, def, label, iconName, refresh = [], cls = '', before = null) {
   return el(
     'button',
     {
       class: `action-btn ${cls}`.trim(),
       type: 'button',
-      onclick: () => runAction(device, def.name, { refresh }),
+      onclick: async () => {
+        if (before) await before();
+        return runAction(device, def.name, { refresh });
+      },
     },
     icon(iconName),
     label,
   );
 }
 
-function roundAction(device, def, iconName, refresh, primary = false) {
+function roundAction(device, def, iconName, refresh, primary = false, before = null) {
   return el(
     'button',
     {
       class: `round-btn ${primary ? 'primary' : ''}`.trim(),
       type: 'button',
       title: def.description || def.name,
-      onclick: () => runAction(device, def.name, { refresh }),
+      onclick: async () => {
+        if (before) await before();
+        return runAction(device, def.name, { refresh });
+      },
     },
     icon(iconName),
   );
@@ -687,6 +700,19 @@ export function heroSpeaker(device, info, ctx) {
     (prop) => /^mute/.test(prop.name) && prop.service === 'microphone' && writable(prop),
   );
   const mutes = [...speakerMutes, ...micMutes];
+  // Models differ: some expose `mute-2` on the speaker service, others just
+  // `mute`. Keep one reference for the "unmute before playing" helper.
+  const speakerMute =
+    speakerMutes[0] ||
+    props.find((prop) => prop.name === 'mute' && writable(prop)) ||
+    null;
+  if (speakerMute && !mutes.includes(speakerMute)) mutes.unshift(speakerMute);
+
+  const ensureAudible = async () => {
+    if (!speakerMute) return;
+    if (!isTruthy(getVal(device.did, speakerMute.name))) return;
+    await writePropValue(device, speakerMute.name, false);
+  };
 
   ctx.use(
     volume && volume.name,
@@ -737,6 +763,14 @@ export function heroSpeaker(device, info, ctx) {
     el('div', { class: 'hero-power' }, orb, el('div', { class: 'orb-text' }, stateNode, hintNode)),
   );
 
+  const muteNote = el(
+    'div',
+    { class: 'mute-note', hidden: true },
+    icon('volume'),
+    el('span', {}, '音箱已静音，播放不会有声音'),
+  );
+  hero.append(muteNote);
+
   // Readable state differs by model: `playing-state` is often unavailable,
   // while volume and mute keep working, so fall back to those.
   const syncSpeaker = () => {
@@ -745,8 +779,15 @@ export function heroSpeaker(device, info, ctx) {
     const powerValue = power ? getVal(device.did, power.name) : undefined;
     const volumeHint =
       volumeValue === undefined ? '语音助手' : `语音助手 · 音量 ${volumeValue}%`;
+    const muted = speakerMute ? isTruthy(getVal(device.did, speakerMute.name)) : false;
 
-    if (isTruthy(playingValue)) {
+    muteNote.hidden = !muted;
+    orb.classList.toggle('muted', muted);
+    if (muted) {
+      stateNode.textContent = '已静音';
+      hintNode.textContent = '点按下方「已静音」恢复声音';
+      orb.classList.remove('on');
+    } else if (isTruthy(playingValue)) {
       stateNode.textContent = '播放中';
       hintNode.textContent = '语音助手 · 正在播放';
       orb.classList.add('on');
@@ -770,25 +811,23 @@ export function heroSpeaker(device, info, ctx) {
   if (volume) hero.append(rangeBlock(device, volume, { label: '音量', unit: '%', cls: 'vol' }));
 
   if (mutes.length) {
-    const muteLabel = (prop) => {
-      if (prop.service === 'microphone') return '麦克风静音';
-      if (prop.service === 'speaker') return mutes.length > 1 ? '扬声器静音' : '静音';
-      return '静音';
-    };
     hero.append(
       controlRow(
         '',
         el(
           'div',
           { class: 'actions' },
-          ...mutes.map((prop) =>
-            toggleChip(
-              device,
-              prop,
-              muteLabel(prop),
-              prop.service === 'microphone' ? 'mic' : 'volume',
-            ),
-          ),
+          ...mutes.map((prop) => {
+            const isMic = prop.service === 'microphone';
+            const label = isMic
+              ? '麦克风静音'
+              : mutes.length > 1
+                ? '扬声器静音'
+                : '静音';
+            return toggleChip(device, prop, label, isMic ? 'mic' : 'volume', {
+              on: isMic ? '麦克风已静音' : mutes.length > 1 ? '扬声器已静音' : '已静音',
+            });
+          }),
         ),
       ),
     );
@@ -806,7 +845,14 @@ export function heroSpeaker(device, info, ctx) {
     if (!def) continue;
     ctx.usedActions.add(name);
     transport.append(
-      roundAction(device, def, iconName, ['playing-state', 'status'], primary),
+      roundAction(
+        device,
+        def,
+        iconName,
+        ['playing-state', 'status'],
+        primary,
+        name === 'play' ? ensureAudible : null,
+      ),
     );
   }
   if (transport.childElementCount) hero.append(transport);
@@ -819,19 +865,19 @@ export function heroSpeaker(device, info, ctx) {
     const def = actions.find((action) => action.name === name);
     if (!def) continue;
     ctx.usedActions.add(name);
-    content.push(heroAction(device, def, label, iconName, ['playing-state']));
+    content.push(heroAction(device, def, label, iconName, ['playing-state'], '', ensureAudible));
   }
   if (content.length) {
     hero.append(controlRow('内容', el('div', { class: 'actions' }, ...content)));
   }
 
-  const voice = voicePanel(device, info, ctx);
+  const voice = voicePanel(device, info, ctx, ensureAudible);
   if (voice) hero.append(voice);
   return hero;
 }
 
 /** Text input for Xiaomi speakers that expose `play-text` / `execute-text-directive`. */
-function voicePanel(device, info, ctx) {
+function voicePanel(device, info, ctx, beforeSend = null) {
   const actions = info.actions || [];
   const acceptsText = (action) =>
     !Array.isArray(action.in) || action.in.length === 0 || action.in.includes('text-content');
@@ -858,6 +904,7 @@ function voicePanel(device, info, ctx) {
       input.focus();
       return;
     }
+    if (beforeSend) await beforeSend();
     const ok = await runAction(device, action.name, {
       params: { in: values(text) },
       refresh: ['playing-state', 'status'],

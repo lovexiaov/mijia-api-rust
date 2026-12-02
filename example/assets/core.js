@@ -600,9 +600,13 @@ export function summaryFor(device) {
       return status || '待称重';
     }
     case 'speaker': {
+      const muted =
+        isTruthy(values.get('mute-2')) ||
+        isTruthy(values.get('mute'));
+      const volume = withUnit('volume');
+      if (muted) return volume ? `已静音 · ${volume}` : '已静音';
       const playing = values.get('playing-state');
       if (playing !== undefined) return isTruthy(playing) ? '播放中' : '待机';
-      const volume = withUnit('volume');
       if (volume) return `音量 ${volume}`;
       const status = fmt('status');
       return status || '语音助手';

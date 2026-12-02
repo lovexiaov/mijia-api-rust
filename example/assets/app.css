@@ -391,6 +391,27 @@ main#view {
 .hero-switch .orb.on { background: linear-gradient(135deg, #a78bfa, #7c3aed); box-shadow: 0 10px 26px rgba(124, 58, 237, 0.3); }
 .hero-hood .orb.on { background: linear-gradient(135deg, #fb923c, #ea580c); box-shadow: 0 10px 26px rgba(234, 88, 12, 0.3); }
 .hero-speaker .orb.on { background: linear-gradient(135deg, #f472b6, #db2777); box-shadow: 0 10px 26px rgba(219, 39, 119, 0.3); }
+.hero-speaker .orb.muted {
+  color: #fff;
+  border-color: transparent;
+  background: linear-gradient(135deg, #fca5a5, #ef4444);
+  box-shadow: 0 10px 26px rgba(239, 68, 68, 0.28);
+}
+
+.mute-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #fed7aa;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12px;
+}
+.mute-note[hidden] { display: none; }
+.mute-note .icon { width: 15px; height: 15px; flex: none; }
 
 .orb-text { min-width: 0; }
 .hero-state { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
