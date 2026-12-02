@@ -669,7 +669,7 @@ export async function readMany(device, names) {
   }
 }
 
-export async function writePropValue(device, name, value) {
+export async function writePropValue(device, name, value, options = {}) {
   const prop = propOf(device.did, name);
   const label = prop ? zhLabel(prop) : humanize(name);
   try {
@@ -679,11 +679,13 @@ export async function writePropValue(device, name, value) {
     );
     setValue(device.did, name, value);
     const code = result && result.code;
-    toast(
-      `${label} · ${formatValue(name, value, prop)}${code === 1 ? ' 已发送' : ` · code=${code ?? '?'}`}`,
-      false,
-      1800,
-    );
+    if (!options.quiet) {
+      toast(
+        `${label} · ${formatValue(name, value, prop)}${code === 1 ? ' 已发送' : ` · code=${code ?? '?'}`}`,
+        false,
+        1800,
+      );
+    }
     return true;
   } catch (error) {
     toast(`${label}: ${error.message}`, true);
@@ -740,7 +742,7 @@ export async function runAction(device, name, options = {}) {
       `/api/devices/${encodeURIComponent(device.did)}/actions/${encodeURIComponent(name)}`,
       { method: 'POST', body: JSON.stringify(options.params ? { params: options.params } : {}) },
     );
-    toast(`${label} 已执行`);
+    if (!options.quiet) toast(`${label} 已执行`);
     const refresh = options.refresh || [];
     if (refresh.length) {
       setTimeout(() => {

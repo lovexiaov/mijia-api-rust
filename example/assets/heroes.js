@@ -10,6 +10,7 @@ import {
   labelOfItem,
   runAction,
   state,
+  toast,
   toggleProp,
   unitFor,
   writeChoice,
@@ -711,7 +712,12 @@ export function heroSpeaker(device, info, ctx) {
   const ensureAudible = async () => {
     if (!speakerMute) return;
     if (!isTruthy(getVal(device.did, speakerMute.name))) return;
-    await writePropValue(device, speakerMute.name, false);
+    toast('正在取消音箱静音', false, 1400);
+    // The speaker often ignores a mute write while it is idle/asleep; waking
+    // it first makes the following write take effect on L05C-class models.
+    if (wake) await runAction(device, wake.name, { quiet: true });
+    const ok = await writePropValue(device, speakerMute.name, false, { quiet: true });
+    if (ok) toast('已取消音箱静音', false, 1400);
   };
 
   ctx.use(
