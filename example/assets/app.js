@@ -12,6 +12,7 @@ import {
   updateSyncButton,
 } from './core.js';
 import { goHome, openDevice, renderHome } from './views.js';
+import { openLogin } from './login.js';
 
 function renderLoading() {
   $('#view').replaceChildren(
@@ -25,7 +26,25 @@ function renderLoading() {
   );
 }
 
-function renderFatal(error) {
+let fatalError = null;
+
+function renderFatal(error, notify = true) {
+  fatalError = error;
+  const actions = [];
+  if (!state.authAvailable) {
+    actions.push(
+      el(
+        'button',
+        {
+          class: 'action-btn',
+          type: 'button',
+          onclick: () => openLogin({ onSuccess: refreshSession }),
+        },
+        icon('qr'),
+        '扫码登录',
+      ),
+    );
+  }
   $('#view').replaceChildren(
     el(
       'div',
@@ -33,9 +52,10 @@ function renderFatal(error) {
       el('div', { class: 'empty-icon' }, icon('info')),
       el('h2', {}, '无法加载设备'),
       el('p', {}, error.message || String(error)),
+      actions.length ? el('div', { class: 'empty-actions' }, ...actions) : null,
     ),
   );
-  toast('无法连接 mijia-web', true);
+  if (notify) toast('无法连接 mijia-web', true);
 }
 
 function route() {
@@ -64,15 +84,28 @@ async function loadHealth() {
   if (!node) return;
   try {
     const info = await api('/api/health');
+    state.authAvailable = info.available === true;
     node.textContent = `mijia-core ${info.version} · ABI v${info.abi}`;
-    if (!info.available) node.textContent += ' · 凭证不可用';
+    if (!state.authAvailable) node.textContent += ' · 凭证不可用';
+    const login = $('#login');
+    if (login) login.hidden = state.authAvailable;
+    // `/api/health` and `/api/devices` race at boot: the device error may be
+    // painted before we know the credential is missing. Re-render it with the
+    // login action once the health check confirms it.
+    if (!state.authAvailable && fatalError) renderFatal(fatalError, false);
   } catch {
     node.textContent = 'mijia-core · 服务不可用';
   }
 }
 
+async function refreshSession() {
+  await loadHealth();
+  await loadData();
+}
+
 async function loadData() {
   renderLoading();
+  fatalError = null;
   try {
     const [devices, scenes] = await Promise.all([
       api('/api/devices'),
@@ -93,6 +126,11 @@ function boot() {
     event.preventDefault();
     goHome(true);
   });
+
+  const login = $('#login');
+  if (login) {
+    login.addEventListener('click', () => openLogin({ onSuccess: refreshSession }));
+  }
 
   $('#sync').addEventListener('click', async () => {
     if (state.selected) {

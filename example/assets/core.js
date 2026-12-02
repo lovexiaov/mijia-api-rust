@@ -297,6 +297,7 @@ export const state = {
   gen: 0,
   heroUsed: null,
   heroRefresh: null,
+  authAvailable: true,
   sync: { running: false, done: false },
 };
 

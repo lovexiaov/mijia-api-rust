@@ -22,7 +22,20 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 打开 <http://127.0.0.1:8787>。
 
 凭证解析顺序：命令行参数 → `MIJIA_AUTH` → 当前目录 `auth.json` → 核心默认路径
-`~/.config/mijia-api/auth.json`。首次使用先运行 `bindings/python/cli.py login` 扫码。
+`~/.config/mijia-api/auth.json`。
+
+### 扫码登录
+
+首次使用不必离开控制台：凭证不可用时，右上角会出现「登录」按钮，点击后用米家 App
+扫码并在手机上确认即可。凭证由核心写入 `auth.json`，登录成功后页面自动刷新。
+
+| method | path | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/login/begin` | 获取二维码；凭证仍有效时返回 `{refreshed: true}` |
+| `POST` | `/api/login/poll` | 等待扫码确认，body 可传 `{timeout?}`（5–90 秒） |
+
+前端按 25 秒轮询 `login_poll`，避免触发 120 秒的 HTTP 请求超时；二维码失效后可在
+弹窗里点「刷新二维码」重新获取。
 
 其他环境变量：`MIJIA_SLEEP`（设备操作间隔，默认 `0.5` 秒）。
 

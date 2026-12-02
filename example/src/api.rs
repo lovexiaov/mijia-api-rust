@@ -26,6 +26,8 @@ pub fn router() -> Router<AppState> {
         .route("/devices/{device}/actions/{action}", post(run_action))
         .route("/scenes", get(list_scenes))
         .route("/scenes/{scene}/run", post(run_scene))
+        .route("/login/begin", post(login_begin))
+        .route("/login/poll", post(login_poll))
 }
 
 async fn api_index() -> Json<Value> {
@@ -43,6 +45,8 @@ async fn api_index() -> Json<Value> {
             "/api/devices/{device}/actions/{action}",
             "/api/scenes",
             "/api/scenes/{scene}/run",
+            "/api/login/begin",
+            "/api/login/poll",
         ],
     }))
 }
@@ -518,6 +522,31 @@ async fn run_scene(State(state): State<AppState>, UrlPath(scene): UrlPath<String
     Ok(Json(result))
 }
 
+/// Start a QR login flow. Returns `{refreshed: true}` when the saved credential
+/// is still valid, otherwise `{qr_url, login_url, message}`.
+async fn login_begin(State(state): State<AppState>) -> ApiResult {
+    Ok(Json(call(&state, "login_begin", json!({})).await?))
+}
+
+#[derive(Deserialize)]
+struct LoginPollBody {
+    timeout: Option<u64>,
+}
+
+fn poll_timeout(timeout: Option<u64>) -> u64 {
+    timeout.unwrap_or(25).clamp(5, 90)
+}
+
+/// Wait for the user to confirm the QR login. Kept intentionally short so the
+/// browser can re-poll without hitting the 120-second request timeout; a failed
+/// poll leaves the pending QR intact on the core side, so retrying is safe.
+async fn login_poll(State(state): State<AppState>, body: Option<Json<LoginPollBody>>) -> ApiResult {
+    let timeout = poll_timeout(body.and_then(|Json(body)| body.timeout));
+    Ok(Json(
+        call(&state, "login_poll", json!({ "timeout": timeout })).await?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -544,5 +573,13 @@ mod tests {
         assert!(is_energy_prop("power-consumption"));
         assert!(is_energy_prop("electricity"));
         assert!(!is_energy_prop("temperature"));
+    }
+
+    #[test]
+    fn login_poll_timeout_is_bounded() {
+        assert_eq!(poll_timeout(None), 25);
+        assert_eq!(poll_timeout(Some(1)), 5);
+        assert_eq!(poll_timeout(Some(45)), 45);
+        assert_eq!(poll_timeout(Some(600)), 90);
     }
 }

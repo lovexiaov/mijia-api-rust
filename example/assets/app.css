@@ -102,6 +102,13 @@ a { color: inherit; }
 .sync-btn .icon { width: 15px; height: 15px; }
 .sync-btn.busy .icon { animation: spin 0.9s linear infinite; }
 .sync-btn.busy { color: var(--accent); border-color: #bfdbfe; }
+.appbar-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.login-btn {
+  color: var(--accent);
+  border-color: #bfdbfe;
+  background: var(--accent-soft);
+}
+.login-btn:hover { border-color: var(--accent); }
 
 main#view {
   max-width: 1040px;
@@ -902,6 +909,7 @@ input[type="range"].range.vol::-moz-range-thumb { border-color: #1677ff; }
 .empty-icon .icon { width: 28px; height: 28px; }
 .empty h2 { margin: 0 0 4px; color: var(--text); font-size: 17px; }
 .empty p { margin: 0; font-size: 12px; }
+.empty-actions { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
 
 .loading { display: grid; gap: 12px; padding: 8px 0 0; }
 .sk {
@@ -967,4 +975,98 @@ input[type="range"].range.vol::-moz-range-thumb { border-color: #1677ff; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ---------- QR login ---------- */
+body.modal-open { overflow: hidden; }
+.login-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(17, 24, 39, 0.42);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.login-modal {
+  width: min(360px, 100%);
+  padding: 20px;
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: 0 24px 80px rgba(17, 24, 39, 0.28);
+  animation: login-in 0.18s ease-out;
+}
+@keyframes login-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+.login-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.login-head h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+.login-head p { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
+.login-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  flex: none;
+}
+.login-close:hover { background: var(--line); color: var(--text); }
+.login-body {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+.login-qr-box {
+  width: 240px;
+  height: 240px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  display: grid;
+  place-items: center;
+}
+.login-qr { width: 220px; height: 220px; object-fit: contain; border-radius: 8px; }
+.login-status {
+  margin: 0;
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+.login-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.login-retry {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 11px;
+}
+.login-retry:hover { border-color: #bfdbfe; color: var(--accent); }
+.login-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
 }

@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-pub const VERSION: &str = "0.1.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 上游实现对应的 commit，详见 UPSTREAM.md。
 pub const UPSTREAM_REPO: &str = "https://github.com/Do1e/mijia-api";
 pub const UPSTREAM_COMMIT: &str = "2cc61f2e4ae21d9e3736e450c968bbe53c87ebd1";
@@ -312,6 +312,9 @@ fn param_u64(params: &Value, key: &str) -> Option<u64> {
 }
 
 fn to_cstring(text: String) -> *mut c_char {
+    // Error messages can embed response bodies; drop NULs so `CString` never
+    // fails and silently reports "null".
+    let text = text.replace('\0', "");
     CString::new(text)
         .unwrap_or_else(|_| CString::new("null").expect("static"))
         .into_raw()

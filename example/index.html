@@ -16,10 +16,16 @@
       <span id="brand-sub">我的家</span>
     </span>
   </a>
-  <button class="sync-btn" id="sync" type="button" title="刷新设备状态">
-    <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
-    <span id="sync-label">同步状态</span>
-  </button>
+  <div class="appbar-actions">
+    <button class="sync-btn login-btn" id="login" type="button" title="扫码登录" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-qr"></use></svg>
+      <span>登录</span>
+    </button>
+    <button class="sync-btn" id="sync" type="button" title="刷新设备状态">
+      <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+      <span id="sync-label">同步状态</span>
+    </button>
+  </div>
 </header>
 
 <main id="view" aria-live="polite"></main>
@@ -78,6 +84,7 @@
   <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7h.01"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v3"/><path d="M14 20h3"/><path d="M20 20h.01"/></symbol>
 </svg>
 
 <script type="module" src="/assets/app.js"></script>
