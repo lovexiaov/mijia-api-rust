@@ -5,8 +5,12 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
 ### Added
 
+- `example/` 扫码登录：新增 `POST /api/login/begin` 与 `POST /api/login/poll`，
+  凭证不可用时右上角出现「登录」按钮，弹窗展示二维码并自动轮询，登录成功后刷新设备列表。
 - `example/` 电视模板：新增信号源（TV / DTMB / AV / HDMI）、播放 / 暂停、
   音量加减、设置键与「文字指令」面板，可通过 `message-router post` 发送
   「播放《…》/ 熄屏」等文本并显示电视返回的 `out`。
@@ -17,6 +21,10 @@
 
 ### Fixed
 
+- HTTP 客户端启用 gzip 解压，修复请求带 `Accept-Encoding: gzip` 时二维码登录响应
+  无法解析、错误信息退化为 `null` 的问题；FFI 错误字符串也会先去掉 NUL 字节。
+- `build_info` 与 `/api/health` 的 `version` 改为读取 Cargo 包版本；此前硬编码为
+  `0.1.0`，导致 `0.2.0` 产物仍显示旧版本。
 - `run_action` 现在会带回小米响应的 `out`，电视 / 音箱等带出参的动作可以展示执行结果。
 - 音箱文字播报与自然语言指令改用位置参数数组（`value`）发送，避免把参数名 `in`
   误当成小米接口字段。
@@ -49,8 +57,6 @@
 - `example/` 音箱模板：区分 `speaker` / `microphone` 静音，提供唤醒、音量、
   播放 / 暂停 / 结束 / 上一首 / 下一首、电台 / 音乐、文字播报与自然语言指令。
   规格解析新增 `service` 元数据与动作 `in` / `out` 参数名（去重后解析为最终属性名）。
-- `example/` 扫码登录：新增 `POST /api/login/begin` 与 `POST /api/login/poll`，
-  凭证不可用时右上角出现「登录」按钮，弹窗展示二维码并自动轮询，登录成功后刷新设备列表。
 - `example/` HTTP 层：路由拆分为 `state` / `api` / `assets` / `kind` 模块，
   使用 `tower-http` 增加压缩、超时、panic 捕获、请求追踪与安全响应头，
   支持 SIGTERM / Ctrl+C 优雅退出、64 KiB 请求体上限、`/api` 索引与 JSON 404。
@@ -58,10 +64,6 @@
 
 ### Fixed
 
-- HTTP 客户端启用 gzip 解压，修复请求带 `Accept-Encoding: gzip` 时二维码登录响应
-  无法解析、错误信息退化为 `null` 的问题；FFI 错误字符串也会先去掉 NUL 字节。
-- `build_info` 与 `/api/health` 的 `version` 改为读取 Cargo 包版本；此前硬编码为
-  `0.1.0`，导致 `0.2.0` 产物仍显示旧版本。
 - 统计接口自动兼容 `siid.piid` / `prop.siid.piid` 两种 key 写法，
   修复 `chuangmi.plug.212a01` 等型号返回 `code: -8 invalid params` 的问题。
 - 修复部分型号（如 `xiaomi.wifispeaker.l05c`）读不到 `playing-state` 时主播放按钮
@@ -87,6 +89,7 @@
 - macOS 27 工具链兼容：修复 `ld64` 生成的字符串池未对齐导致 `dlopen` 失败的问题。
 - 跨平台：Unix 使用 `localtime_r` 读取 DST，Windows 回退为无 DST。
 
-[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.1
 [0.2.0]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.0
 [0.1.0]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.1.0

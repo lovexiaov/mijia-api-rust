@@ -7,7 +7,7 @@
 把米家（米家 API / miot-spec）协议**实现一次**，编译成动态库，通过稳定的 **C ABI（JSON in / JSON out）**
 被 Python / Node / C / 任何支持 FFI 的语言调用。
 
-> **状态**：`0.2.0`，早期版本，接口仍可能调整。
+> **状态**：`0.2.1`，早期版本，接口仍可能调整。
 >
 > **上游对应版本**：[`Do1e/mijia-api`](https://github.com/Do1e/mijia-api) @
 > `2cc61f2e4ae21d9e3736e450c968bbe53c87ebd1`（`5.0.0`）。
@@ -352,7 +352,7 @@ TARGETS=android ./tools/package.sh      # 也可以用环境变量
 发布时打 tag 即可：
 
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+git tag v0.2.1 && git push origin v0.2.1
 ```
 
 `.github/workflows/release.yml` 会在 macOS / Linux / Windows 原生 runner 上分别构建，
