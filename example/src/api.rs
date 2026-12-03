@@ -19,6 +19,7 @@ pub fn router() -> Router<AppState> {
         .route("/devices/{device}", get(device_info))
         .route("/devices/{device}/stats", get(device_stats))
         .route("/devices/{device}/history", get(device_history))
+        .route("/devices/{device}/props", get(get_props))
         .route(
             "/devices/{device}/props/{prop}",
             get(get_prop).put(set_prop),
@@ -41,6 +42,7 @@ async fn api_index() -> Json<Value> {
             "/api/devices/{device}",
             "/api/devices/{device}/stats",
             "/api/devices/{device}/history",
+            "/api/devices/{device}/props",
             "/api/devices/{device}/props/{prop}",
             "/api/devices/{device}/actions/{action}",
             "/api/scenes",
@@ -453,6 +455,44 @@ async fn get_prop(
     if let Some(value) = result.get("value") {
         if !value.is_null() {
             state.remember(&device, &prop, value.clone());
+        }
+    }
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+struct PropsQuery {
+    names: Option<String>,
+}
+
+/// Batch read: one cloud request for all visible properties on a detail page.
+async fn get_props(
+    State(state): State<AppState>,
+    UrlPath(device): UrlPath<String>,
+    Query(query): Query<PropsQuery>,
+) -> ApiResult {
+    let names = query.names.unwrap_or_default();
+    let names = names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return Err(ApiError::bad_request("缺少 names 参数"));
+    }
+
+    let result = call(
+        &state,
+        "get_props",
+        json!({ "device": &device, "props": names }),
+    )
+    .await?;
+    if let Some(values) = result["values"].as_object() {
+        for (name, value) in values {
+            if !value.is_null() {
+                state.remember(&device, name, value.clone());
+            }
         }
     }
     Ok(Json(result))

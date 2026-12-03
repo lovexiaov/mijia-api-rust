@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::Read;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -14,6 +15,10 @@ pub struct HttpResp {
     pub location: Option<String>,
 }
 
+/// Device specs change rarely; keep a week-long disk cache like the upstream
+/// integrations do.
+const SPEC_CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 pub struct Client {
     pub auth: Auth,
     agent: ureq::Agent,
@@ -24,6 +29,7 @@ pub struct Client {
     available_cache: Option<(bool, Instant)>,
     pending_login: Option<Value>,
     spec_cache: HashMap<String, Value>,
+    spec_cache_dir: Option<PathBuf>,
     pub sleep_time: f64,
 }
 
@@ -33,8 +39,24 @@ impl Client {
         let service_login_url = format!(
             "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=mijia&_locale={locale}"
         );
+        let auth = Auth::load(path);
+        // Persist specs next to auth.json by default so restarts (and short
+        // miot-spec.org outages) do not lose device metadata. `MIJIA_CACHE`
+        // can point at another directory.
+        let spec_cache_dir = std::env::var_os("MIJIA_CACHE")
+            .map(PathBuf::from)
+            .or_else(|| {
+                auth.path.parent().map(|parent| {
+                    let base = if parent.as_os_str().is_empty() {
+                        PathBuf::from(".")
+                    } else {
+                        parent.to_path_buf()
+                    };
+                    base.join("cache").join("specs")
+                })
+            });
         Client {
-            auth: Auth::load(path),
+            auth,
             agent: ureq::AgentBuilder::new().redirects(0).build(),
             locale,
             base_url: "https://api.mijia.tech/app".to_string(),
@@ -43,6 +65,7 @@ impl Client {
             available_cache: None,
             pending_login: None,
             spec_cache: HashMap::new(),
+            spec_cache_dir,
             sleep_time: std::env::var("MIJIA_SLEEP")
                 .ok()
                 .and_then(|s| s.parse().ok())
@@ -831,29 +854,108 @@ impl Client {
             return Ok(cached.clone());
         }
 
-        let url = format!(
-            "https://miot-spec.org/miot-spec-v2/instance?type={}",
-            crypto::quote_plus(spec_type)
-        );
+        let disk_cache = self.read_spec_cache(spec_type);
+        if let Some((spec, true)) = &disk_cache {
+            let spec = spec.clone();
+            self.spec_cache.insert(spec_type.to_string(), spec.clone());
+            return Ok(spec);
+        }
+
+        match self.fetch_spec(spec_type) {
+            Ok(parsed) => {
+                self.write_spec_cache(spec_type, &parsed);
+                self.spec_cache
+                    .insert(spec_type.to_string(), parsed.clone());
+                Ok(parsed)
+            }
+            Err(error) => {
+                // A stale spec is still more useful than a missing detail page.
+                if let Some((spec, _)) = disk_cache {
+                    self.spec_cache.insert(spec_type.to_string(), spec.clone());
+                    return Ok(spec);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn fetch_spec(&mut self, spec_type: &str) -> Result<Value, String> {
+        let encoded = crypto::quote_plus(spec_type);
         let headers = vec![(
             "User-Agent".to_string(),
             format!("mijiaAPI/{}", crate::VERSION),
         )];
-        let resp = self.http("GET", &url, &headers, None, Duration::from_secs(30))?;
-        if resp.status != 200 {
-            return Err(format!("获取设备规格失败: HTTP {}", resp.status));
-        }
-        let content: Value =
-            serde_json::from_str(&resp.body).map_err(|e| format!("规格 JSON 解析失败: {e}"))?;
-        if content.get("services").is_none() {
-            return Err("规格数据缺少 services".to_string());
-        }
+        let mut last_error = "获取设备规格失败".to_string();
 
-        let parsed = spec::parse(spec_type, &content);
-        self.spec_cache
-            .insert(spec_type.to_string(), parsed.clone());
-        Ok(parsed)
+        for host in ["https://miot-spec.org", "https://spec.miot-spec.com"] {
+            let url = format!("{host}/miot-spec-v2/instance?type={encoded}");
+            match self.http("GET", &url, &headers, None, Duration::from_secs(30)) {
+                Ok(resp) if resp.status == 200 => match serde_json::from_str::<Value>(&resp.body) {
+                    Ok(content) if content.get("services").is_some() => {
+                        return Ok(spec::parse(spec_type, &content));
+                    }
+                    Ok(_) => last_error = format!("{host} 返回的规格缺少 services"),
+                    Err(error) => last_error = format!("{host} 规格 JSON 解析失败: {error}"),
+                },
+                Ok(resp) => {
+                    last_error = format!("{host} 获取设备规格失败: HTTP {}", resp.status);
+                }
+                Err(error) => last_error = format!("{host} 获取设备规格失败: {error}"),
+            }
+        }
+        Err(last_error)
     }
+
+    fn spec_cache_path(&self, spec_type: &str) -> Option<PathBuf> {
+        let dir = self.spec_cache_dir.as_ref()?;
+        Some(dir.join(spec_cache_name(spec_type)))
+    }
+
+    fn read_spec_cache(&self, spec_type: &str) -> Option<(Value, bool)> {
+        let path = self.spec_cache_path(spec_type)?;
+        let text = std::fs::read_to_string(path).ok()?;
+        let payload: Value = serde_json::from_str(&text).ok()?;
+        if payload["spec_type"].as_str() != Some(spec_type) {
+            return None;
+        }
+        let spec = payload.get("spec")?.clone();
+        spec.get("services")?;
+        let fetched_at = payload["fetched_at"].as_u64().unwrap_or(0);
+        let now = chrono::Utc::now().timestamp().max(0) as u64;
+        let fresh = now.saturating_sub(fetched_at) < SPEC_CACHE_TTL.as_secs();
+        Some((spec, fresh))
+    }
+
+    fn write_spec_cache(&self, spec_type: &str, spec: &Value) {
+        let Some(path) = self.spec_cache_path(spec_type) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return;
+            }
+        }
+        let payload = json!({
+            "spec_type": spec_type,
+            "fetched_at": chrono::Utc::now().timestamp(),
+            "spec": spec,
+        });
+        if let Ok(text) = serde_json::to_string(&payload) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+}
+
+fn spec_cache_name(spec_type: &str) -> String {
+    let mut name = String::with_capacity(spec_type.len());
+    for ch in spec_type.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+            name.push(ch);
+        } else {
+            name.push('_');
+        }
+    }
+    format!("{name}.json")
 }
 
 fn detect_locale() -> String {
@@ -985,5 +1087,28 @@ mod tests {
         assert_eq!(alternate_key("prop.powerCost"), None);
         assert_eq!(alternate_key("5"), None);
         assert_eq!(alternate_key("prop."), None);
+    }
+
+    #[test]
+    fn spec_cache_roundtrips() {
+        let dir = std::env::temp_dir().join(format!(
+            "mijia-spec-cache-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let auth = dir.join("auth.json");
+        let client = Client::new(auth.to_str().expect("utf-8 temp path"));
+        let spec = json!({ "services": [{ "iid": 2, "properties": [] }] });
+
+        client.write_spec_cache("urn:miot-spec-v2:device:test:1", &spec);
+        let (cached, fresh) = client
+            .read_spec_cache("urn:miot-spec-v2:device:test:1")
+            .expect("cached spec");
+        assert!(fresh);
+        assert_eq!(cached, spec);
+
+        // Missing or mismatched files must not be treated as cache hits.
+        assert!(client.read_spec_cache("urn:other").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

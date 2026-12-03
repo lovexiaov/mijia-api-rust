@@ -82,6 +82,7 @@ PyPI 上的 `mijiaAPI==5.0.0` 发布于上述 commit 之前，两者只有 `miji
 | `spec` | `spec::parse` | `devices.py:256 get_device_info` + `26 _deduplicate_names` |
 | `device_info` | `device::device_info` | `devices.py:73 mijiaDevice.__init__` |
 | `get_prop` | `device::get_prop` | `devices.py:138 mijiaDevice.get` |
+| `get_props` | `device::get_props` | 新增：`client::get_props` 的批量封装（按 150 个分块，按 `siid/piid` 回填） |
 | `set_prop` | `device::set_prop` | `devices.py:153 mijiaDevice.set` |
 | `run_action` | `device::run_action` | `devices.py:227 mijiaDevice.run_action` |
 
@@ -92,6 +93,9 @@ PyPI 上的 `mijiaAPI==5.0.0` 发布于上述 commit 之前，两者只有 `miji
 | 统计 `key` 写法 | 原样透传，型号不匹配时直接报 `code: -8` | 原样发送；遇 `-8` 且 key 形如 `siid.piid` / `prop.siid.piid` 时自动互换重试一次（`chuangmi.plug.212a01` 需要 `prop.5.1`） |
 | 登录 | 阻塞式 `login()` | 额外提供 `login_begin` / `login_poll` 两段式，便于在 GUI / Web 里展示二维码 |
 | 设备 `spec_type` | 使用 `mijiaDevice` 暴露的 `spec_type` | 直接取设备列表里的 `spec_type`，与上游 HEAD 行为一致 |
+| 属性读取 | 单属性逐个请求 | 核心保留单属性接口，另提供 `get_props` 批量读取；Web 详情页合并为一次请求 |
+| 设备规格 | 每次向远端获取 | 进程内缓存 + `cache/specs` 落盘（7 天）；`miot-spec.org` 失败切 `spec.miot-spec.com`，全失败时回退过期缓存 |
+| 动作参数 | 数组统一发 `value` | 仍以 `value` 为主；返回 `025` / `035` 参数类错误时改用 `in` 重试一次 |
 
 ## 未移植的部分
 
@@ -100,6 +104,8 @@ PyPI 上的 `mijiaAPI==5.0.0` 发布于上述 commit 之前，两者只有 `miji
 | `__main__.py` CLI | 本仓库用 C ABI + 各语言绑定替代 |
 | `mcp_server.py` | 可在 ABI 之上另行实现 |
 | `logger.py` | Rust 侧未做日志抽象 |
+| 官方 `miot_lan` / `miot_mips` | 局域网直连与云 MQTT 推送尚未移植，当前以云端轮询为主 |
+| 官方 OAuth / 区域直连 | 仍使用 `api.mijia.tech` 代理，未切换 `{region}.api.io.mi.com` |
 
 ## 升级上游时
 

@@ -664,9 +664,24 @@ export async function readProp(device, name, { quiet = true } = {}) {
 }
 
 export async function readMany(device, names) {
-  for (const name of names || []) {
-    if (!state.selected || state.selected.did !== device.did) break;
-    await readProp(device, name);
+  const list = [...new Set((names || []).filter(Boolean))];
+  if (!list.length) return;
+  if (!state.selected || state.selected.did !== device.did) return;
+
+  try {
+    const params = new URLSearchParams({ names: list.join(',') });
+    const result = await api(
+      `/api/devices/${encodeURIComponent(device.did)}/props?${params}`,
+    );
+    for (const [name, value] of Object.entries((result && result.values) || {})) {
+      if (value !== undefined) setValue(device.did, name, value);
+    }
+  } catch {
+    // Older core or a rejected batch: fall back to one request per property.
+    for (const name of list) {
+      if (!state.selected || state.selected.did !== device.did) break;
+      await readProp(device, name);
+    }
   }
 }
 

@@ -110,9 +110,10 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 小米云每次属性读取约 0.5 秒，因此页面采用渐进式加载：
 
 - `/api/devices` 与 `/api/devices/{device}` 会带上服务端内存缓存的最后已知值
-  （`state` / `values`），页面先立即绘制，再在后台逐项读取。
+  （`state` / `values`），页面先立即绘制，再在后台读取。
 - 首页只同步每台设备的一个主属性，按稳定房间顺序串行执行；详情页先读模板需要的属性，
-  再补充剩余可见属性。
+  再补充剩余可见属性。详情页的多次读取会合并为一次 `get_props` 批量请求
+  （`/api/devices/{device}/props?names=...`），减少云端的签名往返。
 - 「同步完成」表示本轮已尝试所有设备，即使部分设备没有返回状态；悬停可看到未返回的数量。
 - 详情页右上角的「刷新」只刷新当前设备。
 - 应用重启后缓存清空，第一次打开会是冷启动。
@@ -131,6 +132,7 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 | `GET` | `/api/devices/{device}` | `device_info`（附带 `kind` / `values`） |
 | `GET` | `/api/devices/{device}/history` | `device_data` + `statistics`（自动选择，见下） |
 | `GET` | `/api/devices/{device}/stats` | `statistics`（仅聚合统计） |
+| `GET` | `/api/devices/{device}/props` | `get_props` 批量读取，`?names=a,b,c` |
 | `GET` | `/api/devices/{device}/props/{prop}` | `get_prop` |
 | `PUT` | `/api/devices/{device}/props/{prop}` | `set_prop`，body `{"value": ...}` |
 | `POST` | `/api/devices/{device}/actions/{action}` | `run_action`，body 可选 `{"params": ...}` |

@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- 核心新增 `get_props` 批量属性读取，自动按 150 个分块；Web 详情页改用
+  `GET /api/devices/{device}/props?names=...`，把原来逐个属性的云端往返合并为一次请求，
+  单个属性失败时仍按 `values` / `errors` 分别返回。
+- 设备规格缓存落盘到 `auth.json` 同级 `cache/specs`（可用 `MIJIA_CACHE` 指定），
+  7 天过期；`miot-spec.org` 不可用时自动切换 `spec.miot-spec.com`，两者都失败时回退到过期缓存。
+
+### Fixed
+
+- MIoT 错误码按 `-70xxxxYYY` 的后三位兜底翻译，未在精确表中列出的服务前缀也能得到
+  「设备离线 / 不可读 / 不可写 / 参数错误 / 操作超时」等明确原因，而不是统一显示「未知错误」。
+- `run_action` 数组参数仍以 `value` 为主；遇到 `025` / `035` 参数类错误时自动改用
+  MIoT 规范的 `in` 重试一次，兼容不同云端实现。
+
 ## [0.2.1] - 2026-12-03
 
 ### Added

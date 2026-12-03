@@ -250,6 +250,17 @@ fn dispatch(client: &mut client::Client, method: &str, params: &Value) -> Result
             &param_str(params, "device")?,
             &param_str(params, "prop")?,
         ),
+        "get_props" => {
+            let names = params
+                .get("props")
+                .or_else(|| params.get("names"))
+                .and_then(|value| value.as_array())
+                .ok_or_else(|| "缺少参数: props".to_string())?
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect::<Vec<_>>();
+            device::get_props(client, &param_str(params, "device")?, &names)
+        }
         "set_prop" => device::set_prop(
             client,
             &param_str(params, "device")?,

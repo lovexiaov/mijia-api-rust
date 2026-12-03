@@ -127,6 +127,7 @@ void  mijia_free_string(char *text);
 | `device_data` | `{did, key, type, limit, time_start, time_end}` | 原始属性历史 |
 | `device_info` | `{device}` | 型号 + 属性 / 动作规格 |
 | `get_prop` | `{device, prop}` | `{value}` |
+| `get_props` | `{device, props: [...]}` | `{values: {name: value}, errors: {name: message}}`，自动按 150 个分块 |
 | `set_prop` | `{device, prop, value}` | `{code, accepted}` |
 | `run_action` | `{device, action, params?}` | `{code, accepted, out?}` |
 | `spec` | `{spec_type}` | 解析后的规格 |
@@ -135,8 +136,9 @@ void  mijia_free_string(char *text);
 `service`、`{siid, aiid}` 以及解析后的 `in` / `out` 参数名。这样同名属性可以按服务区分，
 例如音箱的 `speaker` 静音与 `microphone` 静音；需要参数的动作也能知道该传哪些字段。
 `run_action` 的 `params` 既可以传数组（作为 `value`，例如
-`["要播报的文字"]`），也可以传对象（合并进请求）。带出参的动作会把小米返回的
-`out` 一并带回（如电视 `message-router post` 的文字指令响应）。
+`["要播报的文字"]`），也可以传对象（合并进请求）。数组参数默认沿用上游的 `value`
+字段；若云端返回 `025` / `035` 参数类错误，会自动改用 MIoT 规范的 `in` 重试一次。
+带出参的动作会把小米返回的 `out` 一并带回（如电视 `message-router post` 的文字指令响应）。
 
 `statistics` 的 `key` 是小米侧的「统计上报字段名」：多数型号是 `siid.piid`，
 部分型号（如 `chuangmi.plug.212a01`）要求 `prop.siid.piid`。核心在收到
