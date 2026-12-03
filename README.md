@@ -398,8 +398,33 @@ git tag v0.2.1 && git push origin v0.2.1
 [GPL-3.0-or-later](LICENSE)。本项目是 [`Do1e/mijia-api`](https://github.com/Do1e/mijia-api)
 （GPL-3.0-or-later）的协议移植实现，属于衍生作品，沿用同一许可证。
 
+## 项目信息
+
+| 项目 | 信息 |
+| --- | --- |
+| 仓库 | [lovexiaov/mijia-api-rust](https://github.com/lovexiaov/mijia-api-rust) |
+| 问题反馈 | [GitHub Issues](https://github.com/lovexiaov/mijia-api-rust/issues) |
+| 当前版本 | `0.2.1`（早期版本，接口仍可能调整） |
+| 上游参考 | [`Do1e/mijia-api`](https://github.com/Do1e/mijia-api) `5.0.0` @ `2cc61f2` |
+| C ABI | v1，5 个导出符号 |
+| 发布产物 | [GitHub Releases](https://github.com/lovexiaov/mijia-api-rust/releases) |
+| 许可证 | [GPL-3.0-or-later](LICENSE) |
+
 ## 致谢
 
-- [`Do1e/mijia-api`](https://github.com/Do1e/mijia-api)：协议实现与文档的主要参考
-- [miot-spec.org](https://miot-spec.org)：设备规格
-- `ureq`、`rustls`、`serde`、`koffi` 等开源项目
+本项目的协议实现、设备适配和错误码整理参考了以下项目与资料：
+
+- [`Do1e/mijia-api`](https://github.com/Do1e/mijia-api)：协议实现与文档的主要参考，
+  本项目是其 Rust 移植实现。
+- [`XiaoMi/ha_xiaomi_home`](https://github.com/XiaoMi/ha_xiaomi_home)：小米官方
+  Home Assistant 集成；批量属性读取、动作 `in` 参数、MIoT 错误码表、spec 覆盖机制，
+  以及本地 LAN / MQTT 推送设计均参考了该项目。
+- [`al-one/hass-xiaomi-miot`](https://github.com/al-one/hass-xiaomi-miot)：社区集成；
+  错误码后缀映射、spec 缓存与双源回退、按型号差异处理，以及电视 / 音箱的适配思路
+  参考了该项目。
+- [miot-spec.org](https://miot-spec.org)：设备规格数据；本项目同时使用
+  [spec.miot-spec.com](https://spec.miot-spec.com) 作为备用源。
+- [Home Assistant](https://www.home-assistant.io/)：设备实体抽象与交互方式参考。
+- 依赖与工具：`ureq`、`rustls`、`serde` / `serde_json`、`chrono`、`axum`、`tokio`、
+  `koffi`，以及 GitHub Actions 与各平台原生工具链。
+
