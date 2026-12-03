@@ -31,6 +31,7 @@ pub struct Client {
     homes_cache: Option<(Value, Instant)>,
     devices_cache: Option<(Vec<Value>, Instant)>,
     device_cache_ttl: Duration,
+    dry_run: bool,
     spec_cache: HashMap<String, Value>,
     spec_cache_dir: Option<PathBuf>,
     pub sleep_time: f64,
@@ -74,6 +75,7 @@ impl Client {
                 .and_then(|value| value.parse::<u64>().ok())
                 .map(Duration::from_secs)
                 .unwrap_or(Duration::from_secs(30)),
+            dry_run: env_flag("MIJIA_DRY_RUN"),
             spec_cache: HashMap::new(),
             spec_cache_dir,
             sleep_time: std::env::var("MIJIA_SLEEP")
@@ -216,6 +218,10 @@ impl Client {
     }
 
     // ------------------------------------------------------------ auth
+
+    pub fn is_dry_run(&self) -> bool {
+        self.dry_run
+    }
 
     pub fn available(&mut self) -> bool {
         for key in ["ua", "ssecurity", "userId", "cUserId", "serviceToken"] {
@@ -700,6 +706,13 @@ impl Client {
     }
 
     pub fn run_scene(&mut self, scene_key: &str) -> Result<Value, String> {
+        if self.dry_run {
+            return Ok(json!({
+                "code": 0,
+                "dry_run": true,
+                "scene": scene_key
+            }));
+        }
         let scenes = self.scenes()?;
         let list = scenes.as_array().cloned().unwrap_or_default();
 
@@ -869,10 +882,29 @@ impl Client {
     }
 
     pub fn set_props(&mut self, params: Value) -> Result<Value, String> {
+        if self.dry_run {
+            let items = params.as_array().cloned().unwrap_or_default();
+            return Ok(Value::Array(
+                items
+                    .into_iter()
+                    .map(|item| {
+                        json!({
+                            "did": item.get("did").cloned().unwrap_or(Value::Null),
+                            "siid": item.get("siid").cloned().unwrap_or(Value::Null),
+                            "piid": item.get("piid").cloned().unwrap_or(Value::Null),
+                            "code": 1
+                        })
+                    })
+                    .collect(),
+            ));
+        }
         self.request("/miotspec/prop/set", json!({ "params": params }), true)
     }
 
     pub fn action(&mut self, params: Value) -> Result<Value, String> {
+        if self.dry_run {
+            return Ok(json!({ "code": 1 }));
+        }
         self.request("/miotspec/action", json!({ "params": params }), true)
     }
 
@@ -1081,6 +1113,20 @@ fn truncate(text: &str, max: usize) -> String {
     text.chars().take(max).collect::<String>() + "..."
 }
 
+/// Boolean env flags accept `1`, `true`, `yes` and `on` in any case.
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| parse_flag(&value))
+        .unwrap_or(false)
+}
+
+fn parse_flag(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
 /// 统计 key 的另一种写法：`5.1` <-> `prop.5.1`。
 ///
 /// 小米统计接口的 `key` 是「统计上报的字段名」，不同型号配置不同：
@@ -1117,6 +1163,41 @@ mod tests {
         assert_eq!(alternate_key("prop.powerCost"), None);
         assert_eq!(alternate_key("5"), None);
         assert_eq!(alternate_key("prop."), None);
+    }
+
+    #[test]
+    fn dry_run_flag_parsing() {
+        for value in ["1", "true", "TRUE", " yes ", "on"] {
+            assert!(parse_flag(value), "{value} should enable dry run");
+        }
+        for value in ["0", "false", "no", "off", ""] {
+            assert!(!parse_flag(value), "{value} should not enable dry run");
+        }
+    }
+
+    #[test]
+    fn dry_run_short_circuits_writes() {
+        let dir = std::env::temp_dir().join(format!(
+            "mijia-dry-run-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let mut client = Client::new(dir.join("auth.json").to_str().expect("utf-8 temp path"));
+        client.dry_run = true;
+
+        let written = client
+            .set_props(json!([{ "did": "1", "siid": 2, "piid": 3, "value": true }]))
+            .expect("synthetic write");
+        assert_eq!(written[0]["code"], 1);
+        assert_eq!(written[0]["siid"], 2);
+
+        assert_eq!(
+            client.action(json!({})).expect("synthetic action")["code"],
+            1
+        );
+        let scene = client.run_scene("test-scene").expect("synthetic scene");
+        assert_eq!(scene["dry_run"], true);
+        assert_eq!(scene["scene"], "test-scene");
     }
 
     #[test]

@@ -218,7 +218,8 @@ fn dispatch(client: &mut client::Client, method: &str, params: &Value) -> Result
             "abi": ABI_VERSION,
             "upstream_repo": UPSTREAM_REPO,
             "upstream_commit": UPSTREAM_COMMIT,
-            "upstream_version": UPSTREAM_VERSION
+            "upstream_version": UPSTREAM_VERSION,
+            "dry_run": client.is_dry_run()
         })),
         "login" => client.login(),
         "login_begin" => client.login_begin(),

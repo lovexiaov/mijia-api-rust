@@ -296,10 +296,14 @@ pub fn set_props(
         }
     }
 
-    if !wanted.is_empty() {
+    if !wanted.is_empty() && !client.is_dry_run() {
         client.sleep();
     }
-    Ok(json!({ "values": Value::Object(values), "errors": Value::Object(errors) }))
+    Ok(json!({
+        "values": Value::Object(values),
+        "errors": Value::Object(errors),
+        "dry_run": client.is_dry_run()
+    }))
 }
 
 pub fn set_prop(
@@ -334,8 +338,14 @@ pub fn set_prop(
         ));
     }
 
-    client.sleep();
-    Ok(json!({ "code": code, "accepted": code == 1 }))
+    if !client.is_dry_run() {
+        client.sleep();
+    }
+    Ok(json!({
+        "code": code,
+        "accepted": code == 1,
+        "dry_run": client.is_dry_run()
+    }))
 }
 
 pub fn run_action(
@@ -395,8 +405,14 @@ pub fn run_action(
         ));
     }
 
-    client.sleep();
-    Ok(action_payload(&result))
+    if !client.is_dry_run() {
+        client.sleep();
+    }
+    let mut payload = action_payload(&result);
+    if client.is_dry_run() {
+        payload["dry_run"] = json!(true);
+    }
+    Ok(payload)
 }
 
 /// Normalise an action response for callers.

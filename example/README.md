@@ -39,7 +39,8 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 
 其他环境变量：`MIJIA_SLEEP`（设备操作间隔，默认 `0.5` 秒）、
 `MIJIA_DEVICE_TTL`（家庭 / 设备列表缓存，默认 `30` 秒，`0` 关闭）、
-`MIJIA_CACHE`（设备规格缓存目录，默认 `auth.json` 同级 `cache/specs`）。
+`MIJIA_CACHE`（设备规格缓存目录，默认 `auth.json` 同级 `cache/specs`）、
+`MIJIA_DRY_RUN`（设为 `1` 时只模拟写入/动作/场景，不向设备下发）。
 
 ## 界面
 

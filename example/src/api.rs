@@ -62,6 +62,7 @@ async fn health(State(state): State<AppState>) -> ApiResult {
         "version": info["version"],
         "abi": info["abi"],
         "upstream_commit": info["upstream_commit"],
+        "dry_run": info["dry_run"],
     })))
 }
 

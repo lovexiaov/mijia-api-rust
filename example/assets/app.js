@@ -85,7 +85,9 @@ async function loadHealth() {
   try {
     const info = await api('/api/health');
     state.authAvailable = info.available === true;
+    state.dryRun = info.dry_run === true;
     node.textContent = `mijia-core ${info.version} · ABI v${info.abi}`;
+    if (state.dryRun) node.textContent += ' · 试运行';
     if (!state.authAvailable) node.textContent += ' · 凭证不可用';
     const login = $('#login');
     if (login) login.hidden = state.authAvailable;

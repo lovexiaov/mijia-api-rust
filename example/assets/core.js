@@ -298,6 +298,7 @@ export const state = {
   heroUsed: null,
   heroRefresh: null,
   authAvailable: true,
+  dryRun: false,
   sync: { running: false, done: false },
 };
 
@@ -706,11 +707,15 @@ export async function writePropValue(device, name, value, options = {}) {
     setValue(device.did, name, value);
     const code = result && result.code;
     if (!options.quiet) {
-      toast(
-        `${label} · ${formatValue(name, value, prop)}${code === 1 ? ' 已发送' : ` · code=${code ?? '?'}`}`,
-        false,
-        1800,
-      );
+      if (result && result.dry_run) {
+        toast(`${label} · ${formatValue(name, value, prop)} · 试运行（未下发）`, false, 1800);
+      } else {
+        toast(
+          `${label} · ${formatValue(name, value, prop)}${code === 1 ? ' 已发送' : ` · code=${code ?? '?'}`}`,
+          false,
+          1800,
+        );
+      }
     }
     return true;
   } catch (error) {
@@ -746,7 +751,14 @@ export async function writeMany(device, entries, { quiet = false } = {}) {
       return false;
     }
     if (!quiet) {
-      toast(`${device.name || '设备'} · 已应用 ${Object.keys(applied).length} 项`, false, 1800);
+      const count = Object.keys(applied).length;
+      toast(
+        result && result.dry_run
+          ? `${device.name || '设备'} · 试运行，已模拟应用 ${count} 项`
+          : `${device.name || '设备'} · 已应用 ${count} 项`,
+        false,
+        1800,
+      );
     }
     return true;
   } catch (error) {
@@ -799,7 +811,13 @@ export async function runAction(device, name, options = {}) {
       `/api/devices/${encodeURIComponent(device.did)}/actions/${encodeURIComponent(name)}`,
       { method: 'POST', body: JSON.stringify(options.params ? { params: options.params } : {}) },
     );
-    if (!options.quiet) toast(`${label} 已执行`);
+    if (!options.quiet) {
+      toast(
+        result && result.dry_run
+          ? `${label} 已模拟执行（试运行）`
+          : `${label} 已执行`,
+      );
+    }
     const refresh = options.refresh || [];
     if (refresh.length) {
       setTimeout(() => {
@@ -818,8 +836,15 @@ export async function runAction(device, name, options = {}) {
 
 export async function runScene(scene) {
   try {
-    await api(`/api/scenes/${encodeURIComponent(scene.scene_id)}/run`, { method: 'POST' });
-    toast(`场景「${scene.name || scene.scene_id}」已执行`);
+    const result = await api(`/api/scenes/${encodeURIComponent(scene.scene_id)}/run`, {
+      method: 'POST',
+    });
+    const name = scene.name || scene.scene_id;
+    if (result && result.dry_run) {
+      toast(`场景「${name}」已模拟执行（试运行）`);
+      return;
+    }
+    toast(`场景「${name}」已执行`);
     setTimeout(() => {
       if (!state.selected) syncStatuses(true);
     }, 1200);
