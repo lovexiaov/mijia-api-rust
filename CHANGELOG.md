@@ -16,6 +16,7 @@
   （`MIJIA_DEVICE_TTL`，`0` 关闭），进一步减少重复的设备列表分页请求。
 - 新增 `MIJIA_DRY_RUN=1` 试运行模式：属性写入、设备动作和场景执行只返回模拟成功
   （`dry_run: true`），不会向真实设备下发；读取不受影响。
+- 新增 `start.sh`：自动解析凭证、按需编译、支持 `--dry-run` / `--restart` / `--open`。
 - 设备规格缓存落盘到 `auth.json` 同级 `cache/specs`（可用 `MIJIA_CACHE` 指定），
   7 天过期；`miot-spec.org` 不可用时自动切换 `spec.miot-spec.com`，两者都失败时回退到过期缓存。
 

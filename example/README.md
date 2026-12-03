@@ -21,6 +21,14 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 
 打开 <http://127.0.0.1:8787>。
 
+仓库根目录的 `start.sh` 会处理编译、凭证和端口：
+
+```bash
+./start.sh --dry-run     # 试运行，不向真实设备写入
+./start.sh --restart     # 停掉旧实例再启动
+./start.sh --help
+```
+
 凭证解析顺序：命令行参数 → `MIJIA_AUTH` → 当前目录 `auth.json` → 核心默认路径
 `~/.config/mijia-api/auth.json`。
 

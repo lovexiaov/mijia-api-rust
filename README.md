@@ -83,6 +83,7 @@ mijia-api-rust/
 │   ├── fix_macho_align.py  macOS 27 字符串池对齐修补
 │   └── package.sh     五平台打包 + Android JNI / iOS Swift 包组装
 ├── example/           axum Web 控制台（Rust 直接调用核心）
+├── start.sh           Web 控制台启动脚本（自动编译 / 凭证 / 试运行 / 重启）
 ├── UPSTREAM.md        上游 commit、方法映射、未移植清单
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
@@ -253,6 +254,19 @@ try mijia.setProp(device: "客厅灯", prop: "on", value: true)
 cargo run -p mijia-web -- /path/to/auth.json
 # 打开 http://127.0.0.1:8787
 ```
+
+也可以用仓库根目录的启动脚本，自动处理编译、凭证和端口：
+
+```bash
+./start.sh                 # 自动选择凭证，release 启动
+./start.sh --dry-run       # 试运行：不向真实设备写入
+./start.sh --restart       # 停掉当前端口的旧实例再启动
+./start.sh --help
+```
+
+脚本会按 `--auth` / `MIJIA_AUTH` → `./auth.json` → `../mijia/poc/auth.json` →
+`~/.config/mijia-api/auth.json` 的顺序查找凭证；源码或前端资源比二进制新时自动重新编译。
+`--no-build` 直接运行已有二进制，`--build` 强制重建，`--open` 启动后打开浏览器。
 
 支持按房间分组的设备卡片、搜索、场景执行、属性读写与动作调用。详情页会按设备类型
 （灯、开关、插座、温湿度计、空调、油烟机、空气炸锅、体重秤、音箱、电视、门铃等）
