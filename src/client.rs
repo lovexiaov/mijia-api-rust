@@ -28,6 +28,9 @@ pub struct Client {
     service_login_url: String,
     available_cache: Option<(bool, Instant)>,
     pending_login: Option<Value>,
+    homes_cache: Option<(Value, Instant)>,
+    devices_cache: Option<(Vec<Value>, Instant)>,
+    device_cache_ttl: Duration,
     spec_cache: HashMap<String, Value>,
     spec_cache_dir: Option<PathBuf>,
     pub sleep_time: f64,
@@ -64,6 +67,13 @@ impl Client {
             service_login_url,
             available_cache: None,
             pending_login: None,
+            homes_cache: None,
+            devices_cache: None,
+            device_cache_ttl: std::env::var("MIJIA_DEVICE_TTL")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(Duration::from_secs)
+                .unwrap_or(Duration::from_secs(30)),
             spec_cache: HashMap::new(),
             spec_cache_dir,
             sleep_time: std::env::var("MIJIA_SLEEP")
@@ -405,6 +415,7 @@ impl Client {
         self.auth.set("expireTime", json!(expire));
         self.auth.save()?;
         self.available_cache = Some((true, Instant::now()));
+        self.invalidate_device_cache();
         Ok(())
     }
 
@@ -515,6 +526,11 @@ impl Client {
     }
 
     pub fn homes(&mut self) -> Result<Value, String> {
+        if let Some((homes, at)) = &self.homes_cache {
+            if at.elapsed() < self.device_cache_ttl {
+                return Ok(homes.clone());
+            }
+        }
         let result = self.request(
             "/v2/homeroom/gethome_merged",
             json!({
@@ -528,7 +544,9 @@ impl Client {
             }),
             true,
         )?;
-        Ok(result.get("homelist").cloned().unwrap_or_else(|| json!([])))
+        let homes = result.get("homelist").cloned().unwrap_or_else(|| json!([]));
+        self.homes_cache = Some((homes.clone(), Instant::now()));
+        Ok(homes)
     }
 
     fn home_owner(&mut self, home_id: &str) -> Result<i64, String> {
@@ -632,9 +650,21 @@ impl Client {
     }
 
     pub fn all_devices(&mut self) -> Result<Vec<Value>, String> {
+        if let Some((devices, at)) = &self.devices_cache {
+            if at.elapsed() < self.device_cache_ttl {
+                return Ok(devices.clone());
+            }
+        }
         let mut devices = self.devices()?;
         devices.extend(self.shared_devices()?);
+        self.devices_cache = Some((devices.clone(), Instant::now()));
         Ok(devices)
+    }
+
+    /// Drop cached home / device lists, e.g. after a new account signs in.
+    fn invalidate_device_cache(&mut self) {
+        self.homes_cache = None;
+        self.devices_cache = None;
     }
 
     pub fn scenes(&mut self) -> Result<Value, String> {

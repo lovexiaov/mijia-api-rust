@@ -16,6 +16,7 @@ import {
   unitFor,
   writeChoice,
   writable,
+  writeMany,
   writePropValue,
   zhLabel,
 } from './core.js';
@@ -356,6 +357,40 @@ export function heroSensor(device, info, ctx) {
   return hero;
 }
 
+function acChoice(prop, ...labels) {
+  const wanted = labels.map((label) => String(label).toLowerCase());
+  return ((prop && prop.value_list) || []).find((item) =>
+    [item.description, item.desc_zh_cn]
+      .filter(Boolean)
+      .some((label) => wanted.includes(String(label).toLowerCase())),
+  );
+}
+
+/** One-tap AC presets; each one is a single batched write. */
+function acPresets({ power, mode, target, fan, sleep }) {
+  if (!power || !mode || !target) return [];
+  const cool = acChoice(mode, 'Cool', '制冷');
+  const dry = acChoice(mode, 'Dry', '除湿');
+  const auto = acChoice(fan, 'Auto', '自动');
+  const level1 = acChoice(fan, 'Level1', '一档');
+  const range = Array.isArray(target.range) ? target.range : null;
+  const clamp = (value) =>
+    range ? Math.min(range[1], Math.max(range[0], value)) : value;
+  const preset = (label, modeItem, temperature, fanItem, sleepOn = false) => {
+    const entries = [[power.name, true]];
+    if (modeItem) entries.push([mode.name, modeItem.value]);
+    entries.push([target.name, clamp(temperature)]);
+    if (fan && fanItem) entries.push([fan.name, fanItem.value]);
+    if (sleep && sleepOn) entries.push([sleep.name, true]);
+    return { label, entries };
+  };
+  return [
+    cool && preset('制冷 26°', cool, 26, auto),
+    dry && preset('除湿 24°', dry, 24, auto),
+    cool && sleep && preset('睡眠 27°', cool, 27, level1, true),
+  ].filter(Boolean);
+}
+
 export function heroAirConditioner(device, info, ctx) {
   const power = findPower(info);
   const mode = ctx.prop('mode');
@@ -426,6 +461,26 @@ export function heroAirConditioner(device, info, ctx) {
   if (mode && mode.value_list) hero.append(controlRow('模式', segmented(device, mode)));
   if (fan && fan.value_list) hero.append(controlRow('风速', segmented(device, fan)));
   if (angle && angle.value_list) hero.append(controlRow('摆风角度', segmented(device, angle)));
+
+  const presets = acPresets({ power, mode, target, fan, sleep });
+  if (presets.length) {
+    const actions = el('div', { class: 'actions' });
+    for (const preset of presets) {
+      actions.append(
+        el(
+          'button',
+          {
+            class: 'action-btn',
+            type: 'button',
+            onclick: () => writeMany(device, preset.entries),
+          },
+          icon('bolt'),
+          preset.label,
+        ),
+      );
+    }
+    hero.append(controlRow('快捷', actions));
+  }
 
   const toggles = el('div', { class: 'control-row' });
   if (swing) toggles.append(toggleChip(device, swing, '扫风', 'fan'));

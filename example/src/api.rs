@@ -19,7 +19,7 @@ pub fn router() -> Router<AppState> {
         .route("/devices/{device}", get(device_info))
         .route("/devices/{device}/stats", get(device_stats))
         .route("/devices/{device}/history", get(device_history))
-        .route("/devices/{device}/props", get(get_props))
+        .route("/devices/{device}/props", get(get_props).put(set_props))
         .route(
             "/devices/{device}/props/{prop}",
             get(get_prop).put(set_prop),
@@ -493,6 +493,34 @@ async fn get_props(
             if !value.is_null() {
                 state.remember(&device, name, value.clone());
             }
+        }
+    }
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+struct SetPropsBody {
+    values: serde_json::Map<String, Value>,
+}
+
+/// Batch write: apply a preset (mode + temperature + fan) in one request.
+async fn set_props(
+    State(state): State<AppState>,
+    UrlPath(device): UrlPath<String>,
+    Json(body): Json<SetPropsBody>,
+) -> ApiResult {
+    if body.values.is_empty() {
+        return Err(ApiError::bad_request("values 不能为空"));
+    }
+    let result = call(
+        &state,
+        "set_props",
+        json!({ "device": &device, "values": body.values }),
+    )
+    .await?;
+    if let Some(values) = result["values"].as_object() {
+        for (name, value) in values {
+            state.remember(&device, name, value.clone());
         }
     }
     Ok(Json(result))

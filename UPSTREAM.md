@@ -84,6 +84,7 @@ PyPI 上的 `mijiaAPI==5.0.0` 发布于上述 commit 之前，两者只有 `miji
 | `get_prop` | `device::get_prop` | `devices.py:138 mijiaDevice.get` |
 | `get_props` | `device::get_props` | 新增：`client::get_props` 的批量封装（按 150 个分块，按 `siid/piid` 回填） |
 | `set_prop` | `device::set_prop` | `devices.py:153 mijiaDevice.set` |
+| `set_props` | `device::set_props` | 新增：`client::set_props` 的批量封装（按 150 个分块，按 `siid/piid` 回填） |
 | `run_action` | `device::run_action` | `devices.py:227 mijiaDevice.run_action` |
 
 ## 与上游的实现差异
@@ -94,6 +95,8 @@ PyPI 上的 `mijiaAPI==5.0.0` 发布于上述 commit 之前，两者只有 `miji
 | 登录 | 阻塞式 `login()` | 额外提供 `login_begin` / `login_poll` 两段式，便于在 GUI / Web 里展示二维码 |
 | 设备 `spec_type` | 使用 `mijiaDevice` 暴露的 `spec_type` | 直接取设备列表里的 `spec_type`，与上游 HEAD 行为一致 |
 | 属性读取 | 单属性逐个请求 | 核心保留单属性接口，另提供 `get_props` 批量读取；Web 详情页合并为一次请求 |
+| 属性写入 | 单属性逐个请求 | 核心保留单属性接口，另提供 `set_props` 批量写入；空调快捷预设一次提交多项 |
+| 家庭 / 设备列表 | 每次操作重新获取 | 默认缓存 30 秒（`MIJIA_DEVICE_TTL`，`0` 关闭），批量读写不再重复拉分页 |
 | 设备规格 | 每次向远端获取 | 进程内缓存 + `cache/specs` 落盘（7 天）；`miot-spec.org` 失败切 `spec.miot-spec.com`，全失败时回退过期缓存 |
 | 动作参数 | 数组统一发 `value` | 仍以 `value` 为主；返回 `025` / `035` 参数类错误时改用 `in` 重试一次 |
 

@@ -186,7 +186,9 @@ export async function openDevice(device, push = true) {
       )
       .map((prop) => prop.name)
       .slice(0, 16);
-    readMany(device, [...hero, ...rest]);
+    const stats = await readMany(device, [...hero, ...rest]);
+    if (gen !== state.gen) return;
+    showRefreshMeta(stats);
   } catch (error) {
     if (gen !== state.gen) return;
     renderDetailError(device, error);
@@ -200,6 +202,16 @@ function setSyncLabel(text) {
   if (button) {
     button.title = text === '刷新' ? '刷新当前设备状态' : '刷新设备状态';
   }
+}
+
+function showRefreshMeta(stats) {
+  const node = $('#refresh-meta');
+  if (!node || !stats) return;
+  const parts = [];
+  if (stats.requests) parts.push(`${stats.requests} 次请求`);
+  if (stats.ms != null) parts.push(`${stats.ms} ms`);
+  if (stats.updated < stats.total) parts.push(`更新 ${stats.updated}/${stats.total}`);
+  node.textContent = parts.length ? `本次刷新 · ${parts.join(' · ')}` : '';
 }
 
 function homeNameSafe() {
@@ -362,7 +374,11 @@ function renderDetail(device, info, kind) {
 
   const view = $('#view');
   const container = el('div', { class: 'detail' });
-  container.append(detailTop(device), hero);
+  container.append(
+    detailTop(device),
+    hero,
+    el('div', { class: 'refresh-meta', id: 'refresh-meta' }, '正在读取设备状态…'),
+  );
 
   const sections = buildPropertySections(device, info, ctx);
   for (const section of sections) container.append(section);

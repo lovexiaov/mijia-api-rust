@@ -129,6 +129,7 @@ void  mijia_free_string(char *text);
 | `get_prop` | `{device, prop}` | `{value}` |
 | `get_props` | `{device, props: [...]}` | `{values: {name: value}, errors: {name: message}}`，自动按 150 个分块 |
 | `set_prop` | `{device, prop, value}` | `{code, accepted}` |
+| `set_props` | `{device, values: {name: value, ...}}` | `{values, errors}`，批量写入 |
 | `run_action` | `{device, action, params?}` | `{code, accepted, out?}` |
 | `spec` | `{spec_type}` | 解析后的规格 |
 
@@ -373,6 +374,18 @@ git tag v0.2.1 && git push origin v0.2.1
 | C ABI | Python / Node / C 三种消费者均调用成功 |
 | 移动端绑定 | Kotlin 编译通过，JNI 符号与 5 个 C ABI 符号齐全；Swift 对 XCFramework 通过 `swiftc -typecheck` |
 | 打包 | macOS universal `dlopen` 通过；iOS XCFramework 含 5 个符号；Android 4 个 ABI；Linux x86_64/aarch64 依赖 glibc 2.17 |
+
+## 运行参数
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MIJIA_AUTH` | `~/.config/mijia-api/auth.json` | 凭证文件或目录 |
+| `MIJIA_SLEEP` | `0.5` | 每次设备操作后的等待秒数 |
+| `MIJIA_DEVICE_TTL` | `30` | 家庭 / 设备列表缓存秒数；`0` 表示关闭缓存 |
+| `MIJIA_CACHE` | `auth.json` 同级 `cache/specs` | 设备规格缓存目录（7 天过期） |
+
+详情页的批量属性读取会复用设备列表缓存，避免每次请求都重新拉取家庭与设备分页；
+写入动作仍即时下发，不受列表缓存影响。
 
 ## 已知限制
 

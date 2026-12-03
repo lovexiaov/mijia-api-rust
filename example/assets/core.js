@@ -665,24 +665,34 @@ export async function readProp(device, name, { quiet = true } = {}) {
 
 export async function readMany(device, names) {
   const list = [...new Set((names || []).filter(Boolean))];
-  if (!list.length) return;
-  if (!state.selected || state.selected.did !== device.did) return;
+  const stats = { requests: 0, updated: 0, total: list.length, ms: 0 };
+  if (!list.length) return stats;
+  if (!state.selected || state.selected.did !== device.did) return stats;
 
+  const started = performance.now();
   try {
+    stats.requests += 1;
     const params = new URLSearchParams({ names: list.join(',') });
     const result = await api(
       `/api/devices/${encodeURIComponent(device.did)}/props?${params}`,
     );
     for (const [name, value] of Object.entries((result && result.values) || {})) {
-      if (value !== undefined) setValue(device.did, name, value);
+      if (value !== undefined) {
+        setValue(device.did, name, value);
+        stats.updated += 1;
+      }
     }
   } catch {
     // Older core or a rejected batch: fall back to one request per property.
     for (const name of list) {
       if (!state.selected || state.selected.did !== device.did) break;
-      await readProp(device, name);
+      stats.requests += 1;
+      const value = await readProp(device, name);
+      if (value !== undefined) stats.updated += 1;
     }
   }
+  stats.ms = Math.round(performance.now() - started);
+  return stats;
 }
 
 export async function writePropValue(device, name, value, options = {}) {
@@ -712,6 +722,37 @@ export async function writePropValue(device, name, value, options = {}) {
 export async function toggleProp(device, name) {
   const current = getVal(device.did, name);
   await writePropValue(device, name, !isTruthy(current));
+}
+
+/** Apply several properties (e.g. mode + temperature + fan) in one request. */
+export async function writeMany(device, entries, { quiet = false } = {}) {
+  const pairs = (entries || []).filter(([, value]) => value !== undefined);
+  if (!pairs.length) return true;
+  const payload = Object.fromEntries(pairs);
+
+  try {
+    const result = await api(
+      `/api/devices/${encodeURIComponent(device.did)}/props`,
+      { method: 'PUT', body: JSON.stringify({ values: payload }) },
+    );
+    const applied = (result && result.values) || {};
+    for (const [name, value] of Object.entries(applied)) setValue(device.did, name, value);
+
+    const failed = Object.entries((result && result.errors) || {});
+    if (failed.length) {
+      const [name, message] = failed[0];
+      const prop = propOf(device.did, name);
+      toast(`${prop ? zhLabel(prop) : humanize(name)}: ${message}`, true, 3600);
+      return false;
+    }
+    if (!quiet) {
+      toast(`${device.name || '设备'} · 已应用 ${Object.keys(applied).length} 项`, false, 1800);
+    }
+    return true;
+  } catch (error) {
+    toast(`${device.name || device.did}: ${error.message}`, true);
+    return false;
+  }
 }
 
 export async function adjustProp(device, name, delta) {

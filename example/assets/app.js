@@ -137,8 +137,8 @@ function boot() {
       const names = [...(state.heroUsed || [])];
       if (!names.length) return;
       toast('正在刷新设备状态…');
-      await readMany(state.selected, names);
-      toast('已刷新');
+      const stats = await readMany(state.selected, names);
+      toast(`已刷新 · ${stats.requests} 次请求 · ${stats.ms} ms`, false, 1800);
       return;
     }
     await syncStatuses(true);

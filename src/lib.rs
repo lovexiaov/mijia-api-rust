@@ -267,6 +267,16 @@ fn dispatch(client: &mut client::Client, method: &str, params: &Value) -> Result
             &param_str(params, "prop")?,
             params.get("value").cloned().unwrap_or(Value::Null),
         ),
+        "set_props" => {
+            let values = params
+                .get("values")
+                .and_then(|value| value.as_object())
+                .ok_or_else(|| "缺少参数: values".to_string())?
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect::<Vec<_>>();
+            device::set_props(client, &param_str(params, "device")?, &values)
+        }
         "device_info" => device::device_info(client, &param_str(params, "device")?),
         "run_action" => device::run_action(
             client,

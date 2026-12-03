@@ -10,6 +10,10 @@
 - 核心新增 `get_props` 批量属性读取，自动按 150 个分块；Web 详情页改用
   `GET /api/devices/{device}/props?names=...`，把原来逐个属性的云端往返合并为一次请求，
   单个属性失败时仍按 `values` / `errors` 分别返回。
+- 核心新增 `set_props` 批量写入；空调模板增加「制冷 26° / 除湿 24° / 睡眠 27°」
+  快捷预设，一次下发电源、模式、温度与风速。
+- 详情页显示本次刷新的请求数与耗时；家庭 / 设备列表默认缓存 30 秒
+  （`MIJIA_DEVICE_TTL`，`0` 关闭），进一步减少重复的设备列表分页请求。
 - 设备规格缓存落盘到 `auth.json` 同级 `cache/specs`（可用 `MIJIA_CACHE` 指定），
   7 天过期；`miot-spec.org` 不可用时自动切换 `spec.miot-spec.com`，两者都失败时回退到过期缓存。
 

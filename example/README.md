@@ -37,7 +37,9 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 前端按 25 秒轮询 `login_poll`，避免触发 120 秒的 HTTP 请求超时；二维码失效后可在
 弹窗里点「刷新二维码」重新获取。
 
-其他环境变量：`MIJIA_SLEEP`（设备操作间隔，默认 `0.5` 秒）。
+其他环境变量：`MIJIA_SLEEP`（设备操作间隔，默认 `0.5` 秒）、
+`MIJIA_DEVICE_TTL`（家庭 / 设备列表缓存，默认 `30` 秒，`0` 关闭）、
+`MIJIA_CACHE`（设备规格缓存目录，默认 `auth.json` 同级 `cache/specs`）。
 
 ## 界面
 
@@ -133,6 +135,7 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 | `GET` | `/api/devices/{device}/history` | `device_data` + `statistics`（自动选择，见下） |
 | `GET` | `/api/devices/{device}/stats` | `statistics`（仅聚合统计） |
 | `GET` | `/api/devices/{device}/props` | `get_props` 批量读取，`?names=a,b,c` |
+| `PUT` | `/api/devices/{device}/props` | `set_props` 批量写入，body `{"values": {"mode": 2, "target-temperature": 26}}` |
 | `GET` | `/api/devices/{device}/props/{prop}` | `get_prop` |
 | `PUT` | `/api/devices/{device}/props/{prop}` | `set_prop`，body `{"value": ...}` |
 | `POST` | `/api/devices/{device}/actions/{action}` | `run_action`，body 可选 `{"params": ...}` |

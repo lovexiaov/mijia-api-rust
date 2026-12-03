@@ -206,6 +206,102 @@ pub fn get_props(client: &mut Client, key: &str, names: &[String]) -> Result<Val
     Ok(json!({ "values": Value::Object(values), "errors": Value::Object(errors) }))
 }
 
+/// Write many properties in one cloud round-trip.
+///
+/// Used by preset-style controls (mode + temperature + fan) so the user waits
+/// once instead of once per property. Validation errors are reported per
+/// property; valid items are still submitted.
+pub fn set_props(
+    client: &mut Client,
+    key: &str,
+    items: &[(String, Value)],
+) -> Result<Value, String> {
+    const MAX_BATCH: usize = 150;
+
+    let info = device_info(client, key)?;
+    let did = info["did"].clone();
+    let mut values = Map::new();
+    let mut errors = Map::new();
+    let mut wanted: Vec<(String, i64, i64, Value)> = Vec::new();
+
+    for (name, value) in items {
+        let Some(prop) = find_prop(&info, name) else {
+            errors.insert(name.clone(), json!("不支持的属性"));
+            continue;
+        };
+        let rw = prop["rw"].as_str().unwrap_or("");
+        if !rw.contains('w') {
+            errors.insert(name.clone(), json!(format!("属性 {name} 不可写入")));
+            continue;
+        }
+        let value = match coerce(&prop, value) {
+            Ok(value) => value,
+            Err(error) => {
+                errors.insert(name.clone(), json!(error));
+                continue;
+            }
+        };
+        let (Some(siid), Some(piid)) = (
+            prop["method"]["siid"].as_i64(),
+            prop["method"]["piid"].as_i64(),
+        ) else {
+            errors.insert(name.clone(), json!("属性缺少 siid/piid"));
+            continue;
+        };
+        wanted.push((name.clone(), siid, piid, value));
+    }
+
+    for chunk in wanted.chunks(MAX_BATCH) {
+        let params = Value::Array(
+            chunk
+                .iter()
+                .map(|(_, siid, piid, value)| {
+                    json!({ "did": did, "siid": siid, "piid": piid, "value": value })
+                })
+                .collect(),
+        );
+        match client.set_props(params) {
+            Ok(result) => {
+                let items = result_items(&result);
+                for (name, siid, piid, value) in chunk {
+                    let item = items.iter().find(|item| {
+                        item["siid"].as_i64() == Some(*siid) && item["piid"].as_i64() == Some(*piid)
+                    });
+                    match item {
+                        Some(item) => {
+                            let code = item["code"].as_i64().unwrap_or(0);
+                            if code == 0 || code == 1 {
+                                values.insert(name.clone(), value.clone());
+                            } else {
+                                errors.insert(
+                                    name.clone(),
+                                    json!(format!(
+                                        "设置失败, code: {code}, message: {}",
+                                        error_message(code)
+                                    )),
+                                );
+                            }
+                        }
+                        None => {
+                            errors.insert(name.clone(), json!("云端未返回该属性"));
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                for (name, _, _, _) in chunk {
+                    errors.insert(name.clone(), json!(error));
+                }
+            }
+        }
+    }
+
+    if !wanted.is_empty() {
+        client.sleep();
+    }
+    Ok(json!({ "values": Value::Object(values), "errors": Value::Object(errors) }))
+}
+
 pub fn set_prop(
     client: &mut Client,
     key: &str,
