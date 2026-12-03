@@ -22,3 +22,8 @@ cache/
 
 # 打包产物
 /dist/
+
+# SwiftPM / 菜单栏构建产物
+/example/menubar/.build/
+/example/menubar/.swiftpm/
+/example/menubar/dist/

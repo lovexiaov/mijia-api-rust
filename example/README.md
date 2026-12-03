@@ -32,6 +32,19 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 凭证解析顺序：命令行参数 → `MIJIA_AUTH` → 当前目录 `auth.json` → 核心默认路径
 `~/.config/mijia-api/auth.json`。
 
+### 菜单栏应用
+
+macOS 上还有一层原生 `menubar/` 应用：状态栏图标 + SwiftUI 面板，复用同一个
+Rust 服务的 JSON 接口，负责设备控制、场景、扫码登录、启停服务和试运行开关。
+构建方式：
+
+```bash
+cd menubar
+./make-app.sh --open        # dist/MijiaMenuBar.app
+```
+
+详见 [`menubar/README.md`](menubar/README.md)。
+
 ### 扫码登录
 
 首次使用不必离开控制台：凭证不可用时，右上角会出现「登录」按钮，点击后用米家 App

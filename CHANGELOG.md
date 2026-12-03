@@ -17,6 +17,8 @@
 - 新增 `MIJIA_DRY_RUN=1` 试运行模式：属性写入、设备动作和场景执行只返回模拟成功
   （`dry_run: true`），不会向真实设备下发；读取不受影响。
 - 新增 `start.sh`：自动解析凭证、按需编译、支持 `--dry-run` / `--restart` / `--open`。
+- 新增 `example/menubar/` macOS 菜单栏应用：原生 SwiftUI 面板，复用本地 Rust
+  服务的 JSON 接口，提供设备控制、场景、扫码登录、启停服务、试运行和日志。
 - 设备规格缓存落盘到 `auth.json` 同级 `cache/specs`（可用 `MIJIA_CACHE` 指定），
   7 天过期；`miot-spec.org` 不可用时自动切换 `spec.miot-spec.com`，两者都失败时回退到过期缓存。
 
