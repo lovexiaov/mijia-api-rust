@@ -83,6 +83,19 @@ enum JSONValue: Codable, Hashable {
         return nil
     }
 
+    /// Bridge to `JSONSerialization`, which is how params cross the C ABI.
+    var anyValue: Any {
+        switch self {
+        case .null: return NSNull()
+        case .bool(let value): return value
+        case .int(let value): return value
+        case .double(let value): return value
+        case .string(let value): return value
+        case .array(let value): return value.map(\.anyValue)
+        case .object(let value): return value.mapValues(\.anyValue)
+        }
+    }
+
     var displayText: String {
         switch self {
         case .null: return "—"
@@ -129,11 +142,55 @@ struct Device: Identifiable, Decodable, Equatable {
     let home: String?
     let room: String?
     let specType: String?
-    let kind: String?
     var state: [String: JSONValue]?
 
     var id: String { did }
     var isOnline: Bool { online ?? true }
+
+    /// Derived locally; the core returns the raw cloud record, whose category
+    /// mapping lives in `example/src/kind.rs`.
+    var kind: String { DeviceKind.of(specType: specType, model: model) }
+
+    enum CodingKeys: String, CodingKey {
+        case did, name, model, home, room, state, specType
+        case online = "isOnline"
+    }
+}
+
+/// Mirrors `device_kind` from the web console's `kind.rs`.
+enum DeviceKind {
+    static func of(specType: String?, model: String?) -> String {
+        let parts = (specType ?? "").split(separator: ":")
+        let category = parts.count > 3 ? String(parts[3]) : ""
+
+        switch category {
+        case "light": return "light"
+        case "switch": return "switch"
+        case "outlet", "plug": return "plug"
+        case "temperature-humidity-sensor": return "climate-sensor"
+        case "air-conditioner": return "air-conditioner"
+        case "hood": return "hood"
+        case "air-fryer": return "air-fryer"
+        case "scale": return "scale"
+        case "speaker": return "speaker"
+        case "television": return "tv"
+        case "video-doorbell": return "doorbell"
+        default:
+            let model = (model ?? "").lowercased()
+            if model.contains("light") { return "light" }
+            if model.contains("aircondition") { return "air-conditioner" }
+            if model.contains("sensor_ht") { return "climate-sensor" }
+            if model.contains("plug") { return "plug" }
+            if model.contains("switch") { return "switch" }
+            if model.contains("fryer") { return "air-fryer" }
+            if model.contains("hood") { return "hood" }
+            if model.contains("scale") { return "scale" }
+            if model.contains("speaker") { return "speaker" }
+            if model.hasPrefix("xiaomi.tv") { return "tv" }
+            if model.contains("cateye") || model.contains("doorbell") { return "doorbell" }
+            return "generic"
+        }
+    }
 }
 
 struct Scene: Identifiable, Decodable, Equatable {

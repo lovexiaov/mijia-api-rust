@@ -6,10 +6,10 @@ struct LogView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("服务日志")
+                Text("运行日志")
                     .font(.headline)
                 Spacer()
-                Text("最近 200 行")
+                Text("直接调用 Rust 核心 · 最近 200 行")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

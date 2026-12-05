@@ -1,0 +1,8 @@
+// Clang module map for the Rust core's C ABI.
+//
+// The header is a symlink to the repository's `include/mijia.h`, so the app and
+// the published bindings always describe the same ABI.
+module MijiaCore {
+    header "mijia.h"
+    export *
+}

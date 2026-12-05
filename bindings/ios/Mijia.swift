@@ -58,6 +58,14 @@ public final class MijiaClient {
     /// (a dictionary, an array, or a raw JSON string).
     @discardableResult
     public func call(_ method: String, params: Any = [String: Any]()) throws -> Any {
+        let data = try callData(method, params: params)
+        return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+    }
+
+    /// Same as `call`, but returns the raw JSON bytes so callers can decode
+    /// directly into their own `Codable` types without an intermediate
+    /// `JSONSerialization` object.
+    public func callData(_ method: String, params: Any = [String: Any]()) throws -> Data {
         guard let ctx else {
             throw MijiaError("MijiaClient is closed")
         }
@@ -77,8 +85,7 @@ public final class MijiaClient {
         }
         defer { mijia_free_string(raw) }
 
-        let data = Data(bytes: raw, count: strlen(raw))
-        return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        return Data(bytes: raw, count: strlen(raw))
     }
 
     /// Release the core context early. Safe to call more than once.

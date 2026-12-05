@@ -1,0 +1,1 @@
+../../../../bindings/ios/Mijia.swift

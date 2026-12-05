@@ -45,7 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        model?.shutdown()
+        // The core lives in-process; the OS reclaims it with the app. Nothing
+        // to stop here — no child process and no listening port.
     }
 
     @objc private func togglePopover(_ sender: Any?) {

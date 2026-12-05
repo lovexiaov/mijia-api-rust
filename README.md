@@ -83,7 +83,7 @@ mijia-api-rust/
 │   ├── fix_macho_align.py  macOS 27 字符串池对齐修补
 │   └── package.sh     五平台打包 + Android JNI / iOS Swift 包组装
 ├── example/           axum Web 控制台（Rust 直接调用核心）
-│   └── menubar/       macOS 菜单栏应用（原生 SwiftUI + 本地 Rust 服务）
+│   └── menubar/       macOS 菜单栏应用（原生 SwiftUI，直接链接 Rust 核心）
 ├── start.sh           Web 控制台启动脚本（自动编译 / 凭证 / 试运行 / 重启）
 ├── UPSTREAM.md        上游 commit、方法映射、未移植清单
 ├── CHANGELOG.md
@@ -286,16 +286,16 @@ cargo run -p mijia-web -- /path/to/auth.json
 
 `example/menubar/` 是一个原生 SwiftUI 菜单栏应用：点状态栏图标弹出面板，
 设备列表、属性控制、场景、扫码登录和日志全部用 SwiftUI 实现。它不重复实现协议，
-后台仍是同一个 Rust 服务（JSON API），但面板不再加载任何网页。
+直接链接 Rust 核心的 C ABI（静态库），没有本地服务、端口或子进程。
 
 ```bash
 cd example/menubar
-./make-app.sh --open        # 编译 Rust + Swift，产出并打开 dist/MijiaMenuBar.app
+./make-app.sh --open        # 编译 Rust 静态库 + Swift，产出并打开 dist/MijiaMenuBar.app
 ```
 
-菜单栏默认监听 `127.0.0.1:8787`；端口被 `start.sh` 启动的实例占用时，会直接连上
-已有实例，而不是再起一个。凭证查找顺序与 `start.sh` 一致，也可以用
-`defaults write dev.mijia.menubar authPath /path/to/auth.json` 固定。详见
+凭证查找顺序与 `start.sh` 一致，也可以用
+`defaults write dev.mijia.menubar authPath /path/to/auth.json` 固定。Web 控制台
+仍然可以用 `./start.sh` 单独启动。详见
 [`example/menubar/README.md`](example/menubar/README.md)。
 
 ## 构建

@@ -64,6 +64,8 @@ let consumables = try mijia.listConsumables()
 
 `call(_:params:)` is the generic entry point; `params` can be a dictionary, an
 array, or a raw JSON string. Results come back as `JSONSerialization` objects.
+If you already have `Codable` response types, use `callData(_:params:)` to get
+the raw JSON and decode it directly.
 
 `auth.json` is a credential: keep it out of the app bundle when possible, or
 fetch it from your backend and store it under Application Support with

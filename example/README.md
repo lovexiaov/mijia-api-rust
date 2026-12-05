@@ -34,8 +34,8 @@ MIJIA_WEB_ADDR=0.0.0.0:8787 cargo run -p mijia-web
 
 ### 菜单栏应用
 
-macOS 上还有一层原生 `menubar/` 应用：状态栏图标 + SwiftUI 面板，复用同一个
-Rust 服务的 JSON 接口，负责设备控制、场景、扫码登录、启停服务和试运行开关。
+macOS 上还有一层原生 `menubar/` 应用：状态栏图标 + SwiftUI 面板，直接链接同一个
+Rust 核心的 C ABI，负责设备控制、场景、扫码登录和试运行开关，不启动本地服务。
 构建方式：
 
 ```bash

@@ -129,7 +129,7 @@ struct RootView: View {
 
     @ViewBuilder
     private var content: some View {
-        if !model.status.isRunning {
+        if !model.status.isReady {
             placeholder
         } else if model.available == false {
             loginPrompt
@@ -256,7 +256,7 @@ struct RootView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 34))
                     .foregroundStyle(.orange)
-                Text("服务启动失败")
+                Text("Rust 核心不可用")
                     .font(.headline)
                 Text(message)
                     .font(.callout)
@@ -264,29 +264,17 @@ struct RootView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 330)
                     .textSelection(.enabled)
-            } else if model.status.isStarting {
-                ProgressView()
-                    .controlSize(.large)
-                Text("正在启动本地服务…")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                Image(systemName: "house.slash")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.secondary)
-                Text("服务未运行")
-                    .font(.headline)
-                Text("启动本地服务后即可在这里控制设备。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-
-            if !model.status.isRunning && !model.status.isStarting {
-                Button("启动服务") {
-                    model.startTask()
+                Button("重试") {
+                    model.refreshTask()
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.isBusy)
+            } else {
+                ProgressView()
+                    .controlSize(.large)
+                Text("正在读取米家数据…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()
@@ -350,21 +338,10 @@ struct RootView: View {
                 .lineLimit(1)
             Spacer(minLength: 6)
 
-            if model.status.isRunning {
-                Button("浏览器") {
-                    NSWorkspace.shared.open(model.url)
-                }
-                if model.ownsProcess {
-                    Button("停止") {
-                        model.stop()
-                    }
-                }
-            } else if !model.status.isStarting {
-                Button("启动") {
-                    model.startTask()
-                }
-                .disabled(model.isBusy)
+            Button("刷新") {
+                model.refreshTask()
             }
+            .disabled(model.isBusy)
 
             Button("日志") {
                 showLogs = true
@@ -381,10 +358,9 @@ struct RootView: View {
 
     private var statusColor: Color {
         switch model.status {
-        case .running: return .green
-        case .starting: return .orange
+        case .ready: return .green
+        case .idle: return .orange
         case .failed: return .red
-        case .stopped: return .secondary
         }
     }
 
