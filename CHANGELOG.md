@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-06
+
 ### Added
 
 - 核心新增 `get_props` 批量属性读取，自动按 150 个分块；Web 详情页改用
@@ -115,7 +117,8 @@
 - macOS 27 工具链兼容：修复 `ld64` 生成的字符串池未对齐导致 `dlopen` 失败的问题。
 - 跨平台：Unix 使用 `localtime_r` 读取 DST，Windows 回退为无 DST。
 
-[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.2
 [0.2.1]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.1
 [0.2.0]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.0
 [0.1.0]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.1.0
