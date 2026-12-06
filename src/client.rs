@@ -415,7 +415,15 @@ impl Client {
             .as_str()
             .ok_or_else(|| "登录响应缺少 location".to_string())?
             .to_string();
-        self.http_get_follow(&callback, &headers, Duration::from_secs(30))?;
+        // The callback needs the session cookies established while polling
+        // `lp`; upstream keeps one requests.Session for both calls.
+        let mut callback_headers = headers.clone();
+        callback_headers.push(("Cookie".to_string(), self.cookie_service()));
+        let callback_resp =
+            self.http_get_follow(&callback, &callback_headers, Duration::from_secs(30))?;
+        if callback_resp.status != 200 {
+            return Err(format!("登录回调失败: HTTP {}", callback_resp.status));
+        }
 
         let expire = chrono::Utc::now().timestamp_millis() + 30 * 24 * 3600 * 1000;
         self.auth.set("expireTime", json!(expire));
@@ -1198,6 +1206,93 @@ mod tests {
         let scene = client.run_scene("test-scene").expect("synthetic scene");
         assert_eq!(scene["dry_run"], true);
         assert_eq!(scene["scene"], "test-scene");
+    }
+
+    #[test]
+    fn qr_login_callback_carries_session_cookie() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+        let addr = listener.local_addr().expect("local addr");
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            for _ in 0..2 {
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                Instant::now() < deadline,
+                                "timed out waiting for the login request"
+                            );
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(error) => panic!("accept failed: {error}"),
+                    }
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .expect("read timeout");
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).expect("read request");
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first = request.lines().next().unwrap_or("").to_string();
+                requests.push(request);
+
+                let is_poll = first.contains("/lp");
+                let body = if is_poll {
+                    format!(
+                        r#"{{"code":0,"psecurity":"p","nonce":"n","ssecurity":"s","passToken":"pt","userId":"42","cUserId":"cu","location":"http://{addr}/callback"}}"#
+                    )
+                } else {
+                    "ok".to_string()
+                };
+                let mut response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                if is_poll {
+                    response.push_str("Set-Cookie: serviceToken=tok; Path=/\r\n");
+                }
+                response.push_str("\r\n");
+                response.push_str(&body);
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write response");
+            }
+            requests
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "mijia-qr-login-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let auth = dir.join("auth.json");
+        let mut client = Client::new(auth.to_str().expect("utf-8 temp path"));
+        client.auth.set_str("deviceId", "dev");
+        client.auth.set_str("pass_o", "po");
+        client.auth.set_str("passToken", "old");
+        client.auth.set_str("userId", "1");
+        client.auth.set_str("cUserId", "old");
+
+        let login = json!({ "lp": format!("http://{addr}/lp") });
+        client
+            .complete_qr_login(&login, 5)
+            .expect("complete synthetic login");
+
+        let requests = server.join().expect("test server");
+        assert!(requests[1].contains("Cookie:"));
+        assert!(requests[1].contains("passToken=pt"));
+        assert!(requests[1].contains("userId=42"));
+        assert_eq!(client.auth.str("serviceToken"), Some("tok"));
+        assert_eq!(client.auth.str("userId"), Some("42"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

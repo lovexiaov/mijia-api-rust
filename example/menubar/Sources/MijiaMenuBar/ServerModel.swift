@@ -46,6 +46,8 @@ final class ServerModel: ObservableObject {
     private var noticeToken = UUID()
     private var statesLoading = false
     private var probedStates: Set<String> = []
+    private var refreshQueued = false
+    private var lastLoginError: String?
 
     /// Device kinds whose quick toggle uses the `on` property.
     private static let switchKinds: Set<String> = [
@@ -118,13 +120,20 @@ final class ServerModel: ObservableObject {
             }
             return
         }
-        guard !isBusy else { return }
+        if isBusy {
+            refreshQueued = true
+            return
+        }
 
         isBusy = true
         isLoading = devices.isEmpty && scenes.isEmpty
         defer {
             isBusy = false
             isLoading = false
+            if refreshQueued {
+                refreshQueued = false
+                refreshTask()
+            }
         }
 
         let health: Health
@@ -331,12 +340,28 @@ final class ServerModel: ObservableObject {
 
     func loginBegin() async throws -> LoginBegin {
         guard let core else { throw MijiaError(initError ?? "核心未初始化") }
+        lastLoginError = nil
         return try await core.loginBegin()
     }
 
-    func loginPoll() async throws {
+    func loginPoll(timeout: TimeInterval = 30) async throws {
         guard let core else { throw MijiaError(initError ?? "核心未初始化") }
-        try await core.loginPoll()
+        try await core.loginPoll(timeout: timeout)
+    }
+
+    /// Called after the core has saved a fresh credential. Flip the UI over
+    /// immediately so the sheet can dismiss, then refresh in the background.
+    func completeLogin() {
+        available = true
+        errorMessage = nil
+        refreshTask()
+    }
+
+    /// Keep the log useful without repeating the same polling timeout forever.
+    func noteLogin(_ message: String) {
+        guard message != lastLoginError else { return }
+        lastLoginError = message
+        appendLog("登录轮询: \(message)")
     }
 
     func flash(_ text: String) {

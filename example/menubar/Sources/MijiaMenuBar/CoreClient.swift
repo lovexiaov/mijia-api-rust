@@ -128,12 +128,11 @@ final class CoreClient: @unchecked Sendable {
     }
 
     /// A successful response means the user scanned and confirmed the QR code.
-    /// The core blocks for up to `timeout` seconds while waiting.
-    func loginPoll(timeout: TimeInterval = 25) async throws {
-        _ = try await callData(
-            "login_poll",
-            params: ["timeout": Int(timeout.rounded())]
-        )
+    /// The core blocks for up to `timeout` seconds while waiting. The caller
+    /// keeps polling until the QR expires; a timeout here is not a failure.
+    func loginPoll(timeout: TimeInterval = 30) async throws {
+        let seconds = max(5, min(120, Int(timeout.rounded())))
+        _ = try await callData("login_poll", params: ["timeout": seconds])
     }
 
     // MARK: - Transport

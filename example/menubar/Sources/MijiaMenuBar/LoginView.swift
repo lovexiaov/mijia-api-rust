@@ -7,8 +7,14 @@ struct LoginView: View {
     @State private var qrURL: URL?
     @State private var status = "正在获取二维码…"
     @State private var failed = false
+    @State private var expired = false
     @State private var busy = true
     @State private var pollTask: Task<Void, Never>?
+    @State private var generation = 0
+
+    /// The CLI prints the same two-minute window; the login URL's `lp` token is
+    /// only good for roughly this long.
+    private let qrLifetime: TimeInterval = 120
 
     var body: some View {
         VStack(spacing: 16) {
@@ -31,7 +37,16 @@ struct LoginView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(nsColor: .controlBackgroundColor))
-                if let qrURL {
+                if expired {
+                    VStack(spacing: 8) {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.system(size: 40))
+                            .foregroundStyle(.secondary)
+                        Text("二维码已过期")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let qrURL {
                     AsyncImage(url: qrURL) { phase in
                         switch phase {
                         case .success(let image):
@@ -92,6 +107,7 @@ struct LoginView: View {
     @MainActor
     private func start() async {
         stop()
+        expired = false
         qrURL = nil
         failed = false
         busy = true
@@ -99,10 +115,11 @@ struct LoginView: View {
 
         do {
             let info = try await model.loginBegin()
+            guard !Task.isCancelled else { return }
             if info.refreshed == true {
                 status = info.message ?? "凭证仍然有效"
                 busy = false
-                await model.refresh()
+                model.completeLogin()
                 onDone()
                 return
             }
@@ -115,31 +132,45 @@ struct LoginView: View {
             qrURL = url
             status = "请用米家 App 扫码，并在手机上确认"
             busy = false
-            pollTask = Task { await poll() }
+
+            let deadline = Date().addingTimeInterval(qrLifetime)
+            let gen = generation
+            pollTask = Task { await poll(until: deadline, generation: gen) }
         } catch {
+            guard !Task.isCancelled else { return }
             status = error.localizedDescription
             failed = true
             busy = false
         }
     }
 
+    /// Keep polling for the whole QR lifetime.
+    ///
+    /// A poll returning early is usually just the long-poll timeout before the
+    /// user confirms; treating three of those as "expired" left a still-valid
+    /// QR on screen after the phone had already finished logging in.
     @MainActor
-    private func poll() async {
-        var failures = 0
-        while !Task.isCancelled {
+    private func poll(until deadline: Date, generation: Int) async {
+        while !Task.isCancelled && generation == self.generation {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 1 {
+                expire()
+                return
+            }
+
+            let timeout = max(5, min(30, remaining))
             do {
-                try await model.loginPoll()
-                guard !Task.isCancelled else { return }
+                try await model.loginPoll(timeout: timeout)
+                guard !Task.isCancelled, generation == self.generation else { return }
                 status = "登录成功"
-                await model.refresh()
+                model.completeLogin()
                 onDone()
                 return
             } catch {
-                if Task.isCancelled { return }
-                failures += 1
-                if failures >= 3 {
-                    status = "二维码可能已过期，请刷新后重试"
-                    failed = true
+                guard !Task.isCancelled, generation == self.generation else { return }
+                model.noteLogin(error.localizedDescription)
+                if deadline.timeIntervalSinceNow <= 1 {
+                    expire()
                     return
                 }
                 status = "等待扫码确认…"
@@ -148,7 +179,18 @@ struct LoginView: View {
         }
     }
 
+    @MainActor
+    private func expire() {
+        guard !Task.isCancelled else { return }
+        expired = true
+        failed = true
+        busy = false
+        qrURL = nil
+        status = "二维码已过期，请刷新后重试"
+    }
+
     private func stop() {
+        generation += 1
         pollTask?.cancel()
         pollTask = nil
     }

@@ -291,7 +291,7 @@ struct RootView: View {
                 .foregroundStyle(.orange)
             Text("需要登录")
                 .font(.headline)
-            Text("本地服务已启动，但还没有可用的米家凭证。")
+            Text("还没有可用的米家凭证，扫码后即可控制设备。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
