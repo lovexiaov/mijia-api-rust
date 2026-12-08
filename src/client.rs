@@ -19,6 +19,12 @@ pub struct HttpResp {
 /// integrations do.
 const SPEC_CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// A healthy credential is probed at most once a minute. A rejected one is
+/// retried quickly so a transient failure or a fresh login shows up without
+/// waiting a full minute (or restarting the app).
+const AVAILABLE_TTL: Duration = Duration::from_secs(60);
+const UNAVAILABLE_TTL: Duration = Duration::from_secs(10);
+
 pub struct Client {
     pub auth: Auth,
     agent: ureq::Agent,
@@ -230,13 +236,20 @@ impl Client {
             }
         }
         if let Some((value, at)) = self.available_cache {
-            if at.elapsed() < Duration::from_secs(60) {
+            let ttl = if value {
+                AVAILABLE_TTL
+            } else {
+                UNAVAILABLE_TTL
+            };
+            if at.elapsed() < ttl {
                 return value;
             }
         }
-        let ok = self.check_new_msg(false).is_ok();
-        self.available_cache = Some((ok, Instant::now()));
-        ok
+
+        let probe = self.check_new_msg(false).map(|_| ());
+        let value = resolve_probe(self.available_cache, probe);
+        self.available_cache = Some((value, Instant::now()));
+        value
     }
 
     pub fn check_new_msg(&mut self, refresh_token: bool) -> Result<Value, String> {
@@ -1121,6 +1134,39 @@ fn truncate(text: &str, max: usize) -> String {
     text.chars().take(max).collect::<String>() + "..."
 }
 
+/// Fold one availability probe into the cached verdict.
+///
+/// An explicit auth rejection overrides the cache with `false`; a successful
+/// probe overrides it with `true`. Any other failure is a transient probe
+/// error and keeps the last known verdict (optimistically `true` before the
+/// first probe), so a network hiccup cannot flip a healthy user to "not
+/// logged in". Keeping this pure makes the behaviour testable without network.
+fn resolve_probe(cached: Option<(bool, Instant)>, probe: Result<(), String>) -> bool {
+    match probe {
+        Ok(()) => true,
+        Err(error) if auth_rejected(&error) => false,
+        Err(_) => cached.map(|(v, _)| v).unwrap_or(true),
+    }
+}
+
+/// Distinguish a rejected credential from a failed availability probe.
+///
+/// `request()` flattens every failure into a string, so this is a deliberately
+/// narrow whitelist: only an explicit authentication rejection marks the
+/// credential invalid. Anything else (timeouts, DNS, connection resets, 5xx)
+/// is treated as a transient probe failure so a healthy user is not sent to
+/// the login screen. When `request()` becomes typed-error based this helper
+/// can be replaced by a simple variant match.
+fn auth_rejected(error: &str) -> bool {
+    error.starts_with("HTTP 401")
+        || error.starts_with("HTTP 403")
+        || error.contains("请先登录")
+        || error.contains("登录已过期")
+        || error.contains("登录失效")
+        || error.contains("凭证失效")
+        || error.contains("凭证已过期")
+}
+
 /// Boolean env flags accept `1`, `true`, `yes` and `on` in any case.
 fn env_flag(name: &str) -> bool {
     std::env::var(name)
@@ -1171,6 +1217,81 @@ mod tests {
         assert_eq!(alternate_key("prop.powerCost"), None);
         assert_eq!(alternate_key("5"), None);
         assert_eq!(alternate_key("prop."), None);
+    }
+
+    #[test]
+    fn availability_probe_tolerates_transient_failures() {
+        let now = Instant::now();
+
+        // First probe succeeds -> available.
+        let cached = Some((true, now));
+        assert!(resolve_probe(cached, Ok(())));
+
+        // A network hiccup keeps the last known healthy verdict. This is the
+        // exact jitter that used to flip the UI to the login screen.
+        assert!(resolve_probe(
+            cached,
+            Err("HTTP 请求失败: connection timed out".to_string())
+        ));
+        assert!(resolve_probe(
+            cached,
+            Err("HTTP 500: upstream error".to_string())
+        ));
+        assert!(resolve_probe(
+            cached,
+            Err("读取响应失败: connection reset".to_string())
+        ));
+
+        // Before any successful probe, a transient failure is optimistic.
+        assert!(resolve_probe(
+            None,
+            Err("HTTP 请求失败: dns failure".to_string())
+        ));
+
+        // An explicit rejection does override to unavailable.
+        assert!(!resolve_probe(
+            cached,
+            Err("code: -1, message: 登录已过期，请重新登录".to_string())
+        ));
+        assert!(!resolve_probe(
+            cached,
+            Err("HTTP 401: Unauthorized".to_string())
+        ));
+        assert!(!resolve_probe(
+            cached,
+            Err("缺少 ssecurity，请先登录".to_string())
+        ));
+
+        // Once genuinely unavailable, a transient failure keeps that verdict
+        // (until the short UNAVAILABLE_TTL allows a fresh probe).
+        assert!(!resolve_probe(
+            Some((false, now)),
+            Err("HTTP 请求失败: connection timed out".to_string())
+        ));
+
+        // A later success recovers the credential.
+        assert!(resolve_probe(Some((false, now)), Ok(())));
+    }
+
+    #[test]
+    fn auth_rejected_only_matches_explicit_failures() {
+        for error in [
+            "HTTP 401 Unauthorized",
+            "HTTP 403 Forbidden",
+            "code: -1, message: 请先登录",
+            "登录已过期，请重新登录",
+            "凭证失效，请重新登录",
+        ] {
+            assert!(auth_rejected(error), "{error} should count as rejected");
+        }
+        for error in [
+            "HTTP 请求失败: connection timed out",
+            "HTTP 500: upstream error",
+            "读取响应失败: connection reset",
+            "登录响应解析失败: key error",
+        ] {
+            assert!(!auth_rejected(error), "{error} should count as transient");
+        }
     }
 
     #[test]
