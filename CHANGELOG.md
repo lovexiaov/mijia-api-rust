@@ -5,8 +5,13 @@
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-08
+
 ### Fixed
 
+- 登录可用性探测不再把网络抖动误判为凭证失效：超时 / DNS / 连接失败 / 5xx 会沿用上次的
+  可用状态，只有明确的鉴权失败（401 / 403 / 登录过期等）才判定为未登录；失效状态的缓存
+  从 60 秒缩短到 10 秒，恢复更快。修复「点扫码登录却提示凭证仍然有效、重开又正常」的问题。
 - macOS 菜单栏扫码登录不再在约 75 秒后停止轮询：现在持续等待二维码有效期（约 2 分钟），
   过期后隐藏二维码并提示刷新；登录成功后立即关闭登录面板并刷新设备列表。
 - 扫码登录回调会携带 `lp` 长轮询阶段建立的服务端 Cookie，并检查回调 HTTP 状态，
@@ -124,7 +129,8 @@
 - macOS 27 工具链兼容：修复 `ld64` 生成的字符串池未对齐导致 `dlopen` 失败的问题。
 - 跨平台：Unix 使用 `localtime_r` 读取 DST，Windows 回退为无 DST。
 
-[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.3
 [0.2.2]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.2
 [0.2.1]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.1
 [0.2.0]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.0
