@@ -62,6 +62,49 @@ fn find_prop(info: &Value, name: &str) -> Option<Value> {
         .cloned()
 }
 
+/// Declared argument names of an action, in MIoT spec order.
+fn action_in_names(action: &Value) -> Vec<String> {
+    action["in"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Look up an action argument in caller-supplied object params.
+///
+/// Callers may spell a spec argument either bare (`text-content`) or with a
+/// leading underscore (`_text-content`) to mark it as an explicit extra field.
+fn object_param<'a>(map: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+    map.get(name).or_else(|| {
+        let prefixed = format!("_{name}");
+        map.get(&prefixed)
+    })
+}
+
+/// Object params that are not spec-declared action arguments: extra fields the
+/// caller wants merged verbatim into the request (`silent-execution`, etc.).
+fn object_extras(params: &Option<Value>, action: &Value) -> Option<Map<String, Value>> {
+    let Some(Value::Object(map)) = params else {
+        return None;
+    };
+    let declared = action_in_names(action);
+    let extras: Map<String, Value> = map
+        .iter()
+        .filter(|(k, _)| {
+            !declared
+                .iter()
+                .any(|name| name == k.trim_start_matches('_'))
+        })
+        .map(|(k, v)| (k.trim_start_matches('_').to_string(), v.clone()))
+        .collect();
+    (!extras.is_empty()).then_some(extras)
+}
+
 fn find_action(info: &Value, name: &str) -> Option<Value> {
     let actions = info["actions"].as_array()?;
     if let Some(found) = actions.iter().find(|a| a["name"].as_str() == Some(name)) {
@@ -348,6 +391,95 @@ pub fn set_prop(
     }))
 }
 
+/// Build the positional argument array the cloud actually reads.
+///
+/// Array params are already positional. Object params (what typed bindings send)
+/// are mapped onto the action's declared `in` order — the cloud resolves action
+/// arguments by position, so a flat key merge carries none of them and the
+/// device answers `-704220025 Action 参数个数不匹配`.
+///
+/// A positional array cannot express a gap, so mapping stops at the first
+/// missing argument: trailing spec arguments are commonly optional
+/// (`silent-execution`) and may be omitted, but a hole in the middle would
+/// shift later values into the wrong slots.
+fn positional_params(params: &Option<Value>, action: &Value) -> Option<Vec<Value>> {
+    match params {
+        Some(Value::Array(items)) => (!items.is_empty()).then(|| items.clone()),
+        Some(Value::Object(map)) => {
+            let mut items = Vec::new();
+            for name in action_in_names(action) {
+                match object_param(map, &name) {
+                    Some(value) => items.push(value.clone()),
+                    None => break,
+                }
+            }
+            (!items.is_empty()).then_some(items)
+        }
+        _ => None,
+    }
+}
+
+/// Rebuild a rejected action request with the MIoT-spec positional `in` field.
+///
+/// The first attempt is thrown away wholesale: on the object path its flattened
+/// argument keys are indistinguishable from plain fields, and leaving them in
+/// place would keep the argument count wrong. Undeclared fields (`state`,
+/// `silent-execution`, ...) are replayed so they are not silently dropped.
+fn in_retry(info: &Value, action: &Value, items: Vec<Value>, params: &Option<Value>) -> Value {
+    let mut retry = json!({
+        "did": info["did"],
+        "siid": action["method"]["siid"],
+        "aiid": action["method"]["aiid"],
+        "in": Value::Array(items),
+    });
+    if let (Some(extra), Some(obj)) = (object_extras(params, action), retry.as_object_mut()) {
+        for (k, v) in extra {
+            if !obj.contains_key(&k) {
+                obj.insert(k, v);
+            }
+        }
+    }
+    retry
+}
+
+/// Build the first request for an action.
+///
+/// Array params keep `value` as the primary field: it is what the upstream
+/// mijia-api proxy is known to accept, and the caller-side retry below falls
+/// back to `in` if the cloud disagrees.
+///
+/// Object params get no such benefit of the doubt. The cloud resolves action
+/// arguments *positionally*, so flattening `{"text-content": "hi"}` into the
+/// request body delivers zero arguments and the device answers
+/// `-704220025 Action 参数个数不匹配` — the macOS menu bar's "播放文本" bug.
+/// When the spec gives us the order, send `in` straight away instead of
+/// burning a request that is already known to fail.
+fn first_request(info: &Value, action: &Value, params: &Option<Value>) -> Value {
+    match (params, positional_params(params, action)) {
+        (Some(Value::Object(_)), Some(items)) => in_retry(info, action, items, params),
+        _ => {
+            let mut method = json!({
+                "did": info["did"],
+                "siid": action["method"]["siid"],
+                "aiid": action["method"]["aiid"],
+            });
+            match params {
+                Some(Value::Array(items)) => {
+                    method["value"] = Value::Array(items.clone());
+                }
+                Some(Value::Object(map)) => {
+                    for (k, v) in map {
+                        let k = k.trim_start_matches('_').to_string();
+                        method[&k] = v.clone();
+                    }
+                }
+                _ => {}
+            }
+            method
+        }
+    }
+}
+
 pub fn run_action(
     client: &mut Client,
     key: &str,
@@ -358,42 +490,17 @@ pub fn run_action(
     let action =
         find_action(&info, action_name).ok_or_else(|| format!("不支持的动作: {action_name}"))?;
 
-    let mut method = json!({
-        "did": info["did"],
-        "siid": action["method"]["siid"],
-        "aiid": action["method"]["aiid"],
-    });
+    let positional = positional_params(&params, &action);
+    // Object params already go out positionally; only the array path still needs
+    // the `value` -> `in` fallback.
+    let needs_fallback = !matches!(params, Some(Value::Object(_)));
 
-    let array_params = match &params {
-        Some(Value::Array(items)) => Some(items.clone()),
-        _ => None,
-    };
-
-    match &params {
-        Some(Value::Array(items)) => {
-            // Keep `value` as the primary field: it is what the upstream
-            // mijia-api proxy is known to accept. If the cloud rejects the
-            // parameter shape, retry once with the MIoT-spec `in` field below.
-            method["value"] = Value::Array(items.clone());
-        }
-        Some(Value::Object(map)) => {
-            for (k, v) in map {
-                let k = k.trim_start_matches('_').to_string();
-                method[&k] = v.clone();
+    let mut result = client.action(first_request(&info, &action, &params))?;
+    if needs_fallback {
+        if let Some(items) = positional {
+            if is_param_error(&result) {
+                result = client.action(in_retry(&info, &action, items, &params))?;
             }
-        }
-        _ => {}
-    }
-
-    let mut result = client.action(method.clone())?;
-    if let Some(items) = array_params {
-        if is_param_error(&result) {
-            let mut retry = method;
-            if let Some(obj) = retry.as_object_mut() {
-                obj.remove("value");
-            }
-            retry["in"] = Value::Array(items);
-            result = client.action(retry)?;
         }
     }
 
@@ -600,5 +707,182 @@ mod tests {
         assert!(is_param_error(&json!({ "code": -704220035 })));
         assert!(!is_param_error(&json!({ "code": 0 })));
         assert!(!is_param_error(&json!({ "code": -704042011 })));
+    }
+
+    #[test]
+    fn object_params_rebuild_positional_in_array() {
+        // `play-text` style action: two declared arguments, spec order preserved.
+        let action = json!({
+            "name": "play-text",
+            "in": ["text-content", "silent-execution"],
+        });
+        let params = json!({ "text-content": "asd", "silent-execution": true });
+        assert_eq!(
+            positional_params(&Some(params.clone()), &action),
+            Some(vec![json!("asd"), json!(true)])
+        );
+
+        // Everything is spec-declared here, so nothing leaks into extras.
+        assert!(object_extras(&Some(params), &action).is_none());
+    }
+
+    #[test]
+    fn object_params_allow_omitting_trailing_optional_argument() {
+        // `silent-execution` is optional: text alone is a valid prefix.
+        let action = json!({
+            "name": "play-text",
+            "in": ["text-content", "silent-execution"],
+        });
+        let params = json!({ "text-content": "asd" });
+        assert_eq!(
+            positional_params(&Some(params), &action),
+            Some(vec![json!("asd")])
+        );
+    }
+
+    #[test]
+    fn object_params_with_middle_gap_skip_positional_rebuild() {
+        // A positional array cannot carry a hole: with `text-content` absent the
+        // remaining value would slide into its slot, so no rebuild happens.
+        let action = json!({
+            "name": "play-text",
+            "in": ["text-content", "silent-execution"],
+        });
+        let params = json!({ "silent-execution": true });
+        assert_eq!(positional_params(&Some(params), &action), None);
+    }
+
+    #[test]
+    fn in_retry_rebuilds_request_from_scratch() {
+        let info = json!({ "did": "123" });
+        let action = json!({
+            "name": "play-text",
+            "method": { "siid": 5, "aiid": 3 },
+            "in": ["text-content", "silent-execution"],
+        });
+        let params = json!({ "text-content": "asd", "silent-execution": true, "state": "playing" });
+
+        let retry = in_retry(
+            &info,
+            &action,
+            vec![json!("asd"), json!(true)],
+            &Some(params),
+        );
+        assert_eq!(retry["did"], json!("123"));
+        assert_eq!(retry["siid"], json!(5));
+        assert_eq!(retry["aiid"], json!(3));
+        assert_eq!(retry["in"], json!(["asd", true]));
+        // Undeclared fields survive; declared ones only live in `in`.
+        assert_eq!(retry["state"], json!("playing"));
+        assert!(retry.get("text-content").is_none());
+        assert!(retry.get("silent-execution").is_none());
+    }
+
+    #[test]
+    fn in_retry_without_extras_is_just_the_positional_call() {
+        let info = json!({ "did": "123" });
+        let action = json!({
+            "name": "play-text",
+            "method": { "siid": 5, "aiid": 3 },
+            "in": ["text-content"],
+        });
+        let params = json!(["要播报的文字"]);
+        let retry = in_retry(&info, &action, vec![json!("要播报的文字")], &Some(params));
+        assert_eq!(
+            retry,
+            json!({ "did": "123", "siid": 5, "aiid": 3, "in": ["要播报的文字"] })
+        );
+    }
+
+    #[test]
+    fn first_request_uses_in_for_object_params() {
+        let info = json!({ "did": "123" });
+        let action = json!({
+            "name": "play-text",
+            "method": { "siid": 5, "aiid": 3 },
+            "in": ["text-content"],
+        });
+        let params = json!({ "text-content": "asd" });
+        let request = first_request(&info, &action, &Some(params));
+        // This is the whole macOS fix: the first request already carries `in`.
+        assert_eq!(request["in"], json!(["asd"]));
+        assert!(request.get("text-content").is_none());
+    }
+
+    #[test]
+    fn first_request_uses_value_for_array_params() {
+        let info = json!({ "did": "123" });
+        let action = json!({
+            "name": "play-text",
+            "method": { "siid": 5, "aiid": 3 },
+            "in": ["text-content"],
+        });
+        let request = first_request(&info, &action, &Some(json!(["hi"])));
+        // Array params keep the upstream `value` field for compatibility.
+        assert_eq!(request["value"], json!(["hi"]));
+        assert!(request.get("in").is_none());
+    }
+
+    #[test]
+    fn first_request_without_spec_order_keeps_flat_object() {
+        let info = json!({ "did": "123" });
+        let action = json!({ "name": "play-text", "method": { "siid": 5, "aiid": 3 } });
+        let request = first_request(&info, &action, &Some(json!({ "text-content": "asd" })));
+        // No declared order, so there is nothing to build `in` from.
+        assert!(request.get("in").is_none());
+        assert_eq!(request["text-content"], json!("asd"));
+    }
+
+    #[test]
+    fn first_request_without_params_is_bare_method() {
+        let info = json!({ "did": "123" });
+        let action = json!({ "name": "toggle", "method": { "siid": 2, "aiid": 1 } });
+        let request = first_request(&info, &action, &None);
+        assert_eq!(request, json!({ "did": "123", "siid": 2, "aiid": 1 }));
+    }
+
+    #[test]
+    fn array_params_stay_positional() {
+        let action = json!({ "name": "play-text", "in": ["text-content"] });
+        let params = json!(["要播报的文字"]);
+        assert_eq!(
+            positional_params(&Some(params), &action),
+            Some(vec![json!("要播报的文字")])
+        );
+        // No params at all means nothing to retry with.
+        assert_eq!(positional_params(&None, &action), None);
+        assert_eq!(positional_params(&Some(json!({})), &action), None);
+    }
+
+    #[test]
+    fn object_params_keep_undeclared_fields_as_extras() {
+        let action = json!({ "name": "play-text", "in": ["text-content"] });
+        let params = json!({ "text-content": "asd", "state": "playing" });
+
+        let map = params.as_object().unwrap();
+        assert_eq!(object_param(map, "text-content"), Some(&json!("asd")));
+        // Underscore-prefixed spelling resolves to the same argument.
+        let dotted = json!({ "_text-content": "hey" });
+        assert_eq!(
+            object_param(dotted.as_object().unwrap(), "text-content"),
+            Some(&json!("hey"))
+        );
+
+        let extras = object_extras(&Some(params), &action).unwrap();
+        assert_eq!(extras.get("state"), Some(&json!("playing")));
+        assert!(!extras.contains_key("text-content"));
+    }
+
+    #[test]
+    fn object_params_without_spec_order_do_not_retry() {
+        // No declared `in` order means we cannot build a positional array;
+        // sending a guessed one would be worse than surfacing the cloud error.
+        let action = json!({ "name": "play-text" });
+        let params = json!({ "text-content": "asd" });
+        assert_eq!(positional_params(&Some(params.clone()), &action), None);
+        assert!(action_in_names(&action).is_empty());
+        // The undeclared field still rides along as an extra.
+        let extras = object_extras(&Some(params), &action).unwrap();
+        assert_eq!(extras.get("text-content"), Some(&json!("asd")));
     }
 }
