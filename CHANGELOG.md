@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-12
+
 ### Fixed
 
 - `run_action` 用对象形式传参时（如 Swift 绑定的 `{"text-content": "asd"}`），
@@ -13,6 +15,11 @@
   重建成位置数组发送，不再先发一次注定失败的请求。修复 macOS 菜单栏「播放文本」
   执行失败的问题。重建只在参数构成声明顺序的前缀时发生（尾部可选参数可省略，
   中间不能有空位），未声明的额外字段原样保留；数组参数行为不变。
+
+### Changed
+
+- CI / Release 的 macOS runner 由 `macos-latest` 固定为 `macos-15`，避免镜像轮换期间
+  runner 排队超时导致流水线被取消。
 
 ## [0.2.3] - 2026-12-08
 
@@ -138,7 +145,8 @@
 - macOS 27 工具链兼容：修复 `ld64` 生成的字符串池未对齐导致 `dlopen` 失败的问题。
 - 跨平台：Unix 使用 `localtime_r` 读取 DST，Windows 回退为无 DST。
 
-[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.4
 [0.2.3]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.3
 [0.2.2]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.2
 [0.2.1]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.1

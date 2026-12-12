@@ -32,7 +32,7 @@ python3 bindings/python/cli.py raw build_info
 
 ```json
 {
-  "version": "0.2.3",
+  "version": "0.2.4",
   "abi": 1,
   "upstream_repo": "https://github.com/Do1e/mijia-api",
   "upstream_commit": "2cc61f2e4ae21d9e3736e450c968bbe53c87ebd1",
