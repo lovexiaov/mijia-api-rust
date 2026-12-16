@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-16
+
+### Added
+
+- Web 控制台新增 OpenAPI 3.1 文档：`/openapi.json` 提供机器可读的接口规范，
+  `/docs` 提供可交互的 Swagger UI。规范由现有 handler 上的 utoipa 注解生成，
+  路径统一带 `/api` 前缀，可直接在 UI 中试调；`/api` 索引也改为从规范生成，
+  不再手写列表，避免与实际路由漂移。仅 Web 层依赖（utoipa 作用域在 mijia-web），
+  发布的动态库 / lib 包不受影响。
+
 ## [0.2.4] - 2026-12-12
 
 ### Fixed
@@ -145,7 +155,8 @@
 - macOS 27 工具链兼容：修复 `ld64` 生成的字符串池未对齐导致 `dlopen` 失败的问题。
 - 跨平台：Unix 使用 `localtime_r` 读取 DST，Windows 回退为无 DST。
 
-[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.5
 [0.2.4]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.4
 [0.2.3]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.3
 [0.2.2]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.2

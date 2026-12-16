@@ -1,6 +1,6 @@
 [package]
 name = "mijia-web"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 publish = false
 description = "Minimal web console for mijia-core"
