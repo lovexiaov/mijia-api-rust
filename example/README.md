@@ -146,11 +146,20 @@ cd menubar
 
 所有接口返回 JSON；失败时返回对应状态码（`400` / `404` / `500` / `502`）+ `{"error": "..."}`。
 
+接口带机器可读的 **OpenAPI 3.1** 描述：
+
+- `GET /openapi.json` — 完整规范（所有路径、参数、请求体、响应、标签）。
+- `GET /docs` — Swagger UI，可在线浏览与试调。
+
+两者都由 `utoipa` 从代码里的标注生成，与路由同源，不会随改动漂移。
+
 | 方法 | 路径 | 对应核心方法 |
 | --- | --- | --- |
 | `GET` | `/` | 应用页面 |
 | `GET` | `/assets/{file}` | `app.css` / `core.js` / `heroes.js` / `views.js` / `app.js` |
 | `GET` | `/api` | 接口索引与版本信息 |
+| `GET` | `/openapi.json` | OpenAPI 3.1 规范 |
+| `GET` | `/docs` | Swagger UI 交互文档 |
 | `GET` | `/api/health` | `build_info` + `available` |
 | `GET` | `/api/devices` | `list_devices`（已裁剪并附带 `kind` / `state`） |
 | `GET` | `/api/devices/{device}` | `device_info`（附带 `kind` / `values`） |

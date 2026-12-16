@@ -7,6 +7,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use utoipa::OpenApi;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::kind::device_kind;
 use crate::state::{call, ApiError, ApiResult, AppState};
@@ -31,28 +33,77 @@ pub fn router() -> Router<AppState> {
         .route("/login/poll", post(login_poll))
 }
 
+/// Machine-readable OpenAPI 3.1 spec for all endpoints above.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "米家 Web 控制台 API",
+        version = env!("CARGO_PKG_VERSION"),
+        description = "mijia-core 的 HTTP 映射；默认只监听本机，未加鉴权时不要暴露到公网。"
+    ),
+    tags(
+        (name = "meta", description = "元信息与健康检查"),
+        (name = "devices", description = "设备发现、详情、动作"),
+        (name = "properties", description = "属性读写"),
+        (name = "history", description = "统计与历史数据"),
+        (name = "scenes", description = "场景管理"),
+        (name = "auth", description = "扫码登录")
+    ),
+    paths(
+        api_index,
+        health,
+        list_devices,
+        device_info,
+        device_stats,
+        device_history,
+        get_prop,
+        get_props,
+        set_prop,
+        set_props,
+        run_action,
+        list_scenes,
+        run_scene,
+        login_begin,
+        login_poll,
+    ),
+    components(schemas(SetPropsBody, SetBody, ActionBody, LoginPollBody)),
+)]
+pub struct ApiDoc;
+
+#[utoipa::path(
+    get,
+    path = "/api",
+    tag = "meta",
+    responses((status = 200, description = "接口索引与版本信息", body = Object))
+)]
 async fn api_index() -> Json<Value> {
+    // Derive the endpoint index from the same OpenAPI document that powers
+    // /openapi.json and Swagger UI, so it can never drift from the routes.
+    let endpoints = ApiDoc::openapi()
+        .paths
+        .paths
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
     Json(json!({
         "name": "mijia-web",
         "version": env!("CARGO_PKG_VERSION"),
         "core": mijia::VERSION,
-        "endpoints": [
-            "/api/health",
-            "/api/devices",
-            "/api/devices/{device}",
-            "/api/devices/{device}/stats",
-            "/api/devices/{device}/history",
-            "/api/devices/{device}/props",
-            "/api/devices/{device}/props/{prop}",
-            "/api/devices/{device}/actions/{action}",
-            "/api/scenes",
-            "/api/scenes/{scene}/run",
-            "/api/login/begin",
-            "/api/login/poll",
-        ],
+        "endpoints": endpoints,
+        "openapi": "/openapi.json",
+        "docs": "/docs",
     }))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/health",
+    tag = "meta",
+    responses(
+        (status = 200, description = "健康状态与构建信息", body = Object),
+        (status = 502, description = "核心调用失败", body = Object)
+    )
+)]
 async fn health(State(state): State<AppState>) -> ApiResult {
     let info = call(&state, "build_info", json!({})).await?;
     let available = call(&state, "available", json!({})).await?;
@@ -66,6 +117,15 @@ async fn health(State(state): State<AppState>) -> ApiResult {
     })))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/devices",
+    tag = "devices",
+    responses(
+        (status = 200, description = "设备列表（已裁剪，不含 token / mac）", body = Vec<Object>),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn list_devices(State(state): State<AppState>) -> ApiResult {
     let devices = call(&state, "list_devices", json!({})).await?;
     let devices = devices
@@ -95,6 +155,17 @@ async fn list_devices(State(state): State<AppState>) -> ApiResult {
     Ok(Json(Value::Array(devices)))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/devices/{device}",
+    tag = "devices",
+    params(("device" = String, Path, description = "设备 did 或唯一名称")),
+    responses(
+        (status = 200, description = "设备详情与属性 / 动作规格", body = Object),
+        (status = 404, description = "设备不存在", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn device_info(State(state): State<AppState>, UrlPath(device): UrlPath<String>) -> ApiResult {
     let mut info = call(&state, "device_info", json!({ "device": &device })).await?;
     let spec_type = info["spec_type"].as_str().unwrap_or("");
@@ -105,7 +176,7 @@ async fn device_info(State(state): State<AppState>, UrlPath(device): UrlPath<Str
     Ok(Json(info))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
 struct StatsQuery {
     prop: Option<String>,
     key: Option<String>,
@@ -116,7 +187,7 @@ struct StatsQuery {
     limit: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
 struct HistoryQuery {
     prop: Option<String>,
     key: Option<String>,
@@ -321,6 +392,21 @@ async fn raw_points(
     Ok((by_time.into_values().collect(), truncated))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/devices/{device}/stats",
+    tag = "history",
+    params(
+        ("device" = String, Path, description = "设备 did 或唯一名称"),
+        StatsQuery
+    ),
+    responses(
+        (status = 200, description = "聚合统计点", body = Object),
+        (status = 400, description = "缺少 prop 或 key", body = Object),
+        (status = 404, description = "设备 / 属性不存在", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn device_stats(
     State(state): State<AppState>,
     UrlPath(device): UrlPath<String>,
@@ -386,6 +472,21 @@ async fn device_stats(
     })))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/devices/{device}/history",
+    tag = "history",
+    params(
+        ("device" = String, Path, description = "设备 did 或唯一名称"),
+        HistoryQuery
+    ),
+    responses(
+        (status = 200, description = "历史数据点（自动选择原始记录或日统计）", body = Object),
+        (status = 400, description = "缺少 prop 或 key", body = Object),
+        (status = 404, description = "设备 / 属性不存在", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn device_history(
     State(state): State<AppState>,
     UrlPath(device): UrlPath<String>,
@@ -443,6 +544,19 @@ async fn device_history(
     })))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/devices/{device}/props/{prop}",
+    tag = "properties",
+    params(
+        ("device" = String, Path, description = "设备 did 或唯一名称"),
+        ("prop" = String, Path, description = "属性名")
+    ),
+    responses(
+        (status = 200, description = "属性值", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn get_prop(
     State(state): State<AppState>,
     UrlPath((device, prop)): UrlPath<(String, String)>,
@@ -461,12 +575,26 @@ async fn get_prop(
     Ok(Json(result))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
 struct PropsQuery {
     names: Option<String>,
 }
 
 /// Batch read: one cloud request for all visible properties on a detail page.
+#[utoipa::path(
+    get,
+    path = "/api/devices/{device}/props",
+    tag = "properties",
+    params(
+        ("device" = String, Path, description = "设备 did 或唯一名称"),
+        PropsQuery
+    ),
+    responses(
+        (status = 200, description = "批量属性值", body = Object),
+        (status = 400, description = "缺少 names 参数", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn get_props(
     State(state): State<AppState>,
     UrlPath(device): UrlPath<String>,
@@ -499,12 +627,24 @@ async fn get_props(
     Ok(Json(result))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct SetPropsBody {
     values: serde_json::Map<String, Value>,
 }
 
 /// Batch write: apply a preset (mode + temperature + fan) in one request.
+#[utoipa::path(
+    put,
+    path = "/api/devices/{device}/props",
+    tag = "properties",
+    params(("device" = String, Path, description = "设备 did 或唯一名称")),
+    request_body = SetPropsBody,
+    responses(
+        (status = 200, description = "批量写入结果", body = Object),
+        (status = 400, description = "values 为空", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn set_props(
     State(state): State<AppState>,
     UrlPath(device): UrlPath<String>,
@@ -527,11 +667,25 @@ async fn set_props(
     Ok(Json(result))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct SetBody {
     value: Value,
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/devices/{device}/props/{prop}",
+    tag = "properties",
+    params(
+        ("device" = String, Path, description = "设备 did 或唯一名称"),
+        ("prop" = String, Path, description = "属性名")
+    ),
+    request_body = SetBody,
+    responses(
+        (status = 200, description = "写入结果", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn set_prop(
     State(state): State<AppState>,
     UrlPath((device, prop)): UrlPath<(String, String)>,
@@ -549,11 +703,25 @@ async fn set_prop(
     Ok(Json(result))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct ActionBody {
     params: Option<Value>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/devices/{device}/actions/{action}",
+    tag = "devices",
+    params(
+        ("device" = String, Path, description = "设备 did 或唯一名称"),
+        ("action" = String, Path, description = "动作名")
+    ),
+    request_body = Option<ActionBody>,
+    responses(
+        (status = 200, description = "动作执行结果（含 out）", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn run_action(
     State(state): State<AppState>,
     UrlPath((device, action)): UrlPath<(String, String)>,
@@ -568,6 +736,15 @@ async fn run_action(
     Ok(Json(call(&state, "run_action", payload).await?))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/scenes",
+    tag = "scenes",
+    responses(
+        (status = 200, description = "场景列表", body = Vec<Object>),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn list_scenes(State(state): State<AppState>) -> ApiResult {
     let scenes = call(&state, "list_scenes", json!({})).await?;
     let scenes = scenes
@@ -586,6 +763,16 @@ async fn list_scenes(State(state): State<AppState>) -> ApiResult {
     Ok(Json(Value::Array(scenes)))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/scenes/{scene}/run",
+    tag = "scenes",
+    params(("scene" = String, Path, description = "场景 id 或唯一名称")),
+    responses(
+        (status = 200, description = "场景执行结果", body = Object),
+        (status = 502, description = "云端调用失败", body = Object)
+    )
+)]
 async fn run_scene(State(state): State<AppState>, UrlPath(scene): UrlPath<String>) -> ApiResult {
     let result = call(&state, "run_scene", json!({ "scene": scene })).await?;
     Ok(Json(result))
@@ -593,11 +780,20 @@ async fn run_scene(State(state): State<AppState>, UrlPath(scene): UrlPath<String
 
 /// Start a QR login flow. Returns `{refreshed: true}` when the saved credential
 /// is still valid, otherwise `{qr_url, login_url, message}`.
+#[utoipa::path(
+    post,
+    path = "/api/login/begin",
+    tag = "auth",
+    responses(
+        (status = 200, description = "二维码或「凭证仍有效」", body = Object),
+        (status = 502, description = "登录服务失败", body = Object)
+    )
+)]
 async fn login_begin(State(state): State<AppState>) -> ApiResult {
     Ok(Json(call(&state, "login_begin", json!({})).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct LoginPollBody {
     timeout: Option<u64>,
 }
@@ -609,6 +805,16 @@ fn poll_timeout(timeout: Option<u64>) -> u64 {
 /// Wait for the user to confirm the QR login. Kept intentionally short so the
 /// browser can re-poll without hitting the 120-second request timeout; a failed
 /// poll leaves the pending QR intact on the core side, so retrying is safe.
+#[utoipa::path(
+    post,
+    path = "/api/login/poll",
+    tag = "auth",
+    request_body = Option<LoginPollBody>,
+    responses(
+        (status = 200, description = "登录结果（成功 / 等待 / 过期）", body = Object),
+        (status = 502, description = "登录服务失败", body = Object)
+    )
+)]
 async fn login_poll(State(state): State<AppState>, body: Option<Json<LoginPollBody>>) -> ApiResult {
     let timeout = poll_timeout(body.and_then(|Json(body)| body.timeout));
     Ok(Json(
