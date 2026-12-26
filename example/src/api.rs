@@ -32,7 +32,10 @@ pub fn router() -> Router<AppState> {
         .route("/login/begin", post(login_begin))
         .route("/login/poll", post(login_poll))
         .route("/chat", post(crate::chat::chat))
-        .route("/ai/config", get(crate::ai_config::get_config).put(crate::ai_config::put_config))
+        .route(
+            "/ai/config",
+            get(crate::ai_config::get_config).put(crate::ai_config::put_config),
+        )
         .route("/ai/providers", get(ai_providers))
 }
 

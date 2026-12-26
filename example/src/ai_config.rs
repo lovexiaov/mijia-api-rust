@@ -217,7 +217,7 @@ impl AiConfigStore {
             .read()
             .ok()
             .map(|guard| guard.clone())
-            .unwrap_or_else(AiSettingsPatch::default);
+            .unwrap_or_default();
         if let Some(provider) = body.get("provider").and_then(Value::as_str) {
             next.provider = Some(provider.to_string());
         }

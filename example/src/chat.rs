@@ -253,7 +253,10 @@ async fn ask_llm(
                 let detail = match error {
                     ureq::Error::Status(code, response) => {
                         let text = response.into_string().unwrap_or_default();
-                        format!("HTTP {code}: {}", text.chars().take(400).collect::<String>())
+                        format!(
+                            "HTTP {code}: {}",
+                            text.chars().take(400).collect::<String>()
+                        )
                     }
                     other => other.to_string(),
                 };
@@ -279,7 +282,7 @@ async fn ask_llm(
         Ok(message)
     })
     .await
-        .map_err(|error| ApiError::internal(format!("模型请求任务失败: {error}")))?
+    .map_err(|error| ApiError::internal(format!("模型请求任务失败: {error}")))?
 }
 
 /// Some OpenAI-compatible gateways aggregate streamed `tool_call` deltas by
@@ -331,8 +334,11 @@ fn normalize_tool_calls(message: &mut Value) {
     }
     // Drop trailing calls that never received a name or arguments.
     merged.retain(|call| {
-        call["function"]["name"].as_str().unwrap_or("").len() > 0
-            || call["function"]["arguments"].as_str().unwrap_or("").len() > 0
+        !call["function"]["name"].as_str().unwrap_or("").is_empty()
+            || !call["function"]["arguments"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty()
     });
     *calls = merged;
 }
@@ -440,13 +446,7 @@ async fn execute_tool(
         },
         "get_prop" => {
             let prop = args["prop"].as_str().unwrap_or("");
-            match call(
-                state,
-                "get_prop",
-                json!({ "device": device, "prop": prop }),
-            )
-            .await
-            {
+            match call(state, "get_prop", json!({ "device": device, "prop": prop })).await {
                 Ok(result) => {
                     if let Some(value) = result.get("value") {
                         if !value.is_null() {
@@ -485,9 +485,7 @@ async fn execute_tool(
             }
             call(state, "run_action", payload).await
         }
-        "run_scene" => {
-            call(state, "run_scene", json!({ "scene": args["scene"] })).await
-        }
+        "run_scene" => call(state, "run_scene", json!({ "scene": args["scene"] })).await,
         other => Err(ApiError::bad_request(format!("未知工具: {other}"))),
     };
 
@@ -582,8 +580,9 @@ pub async fn chat(State(state): State<AppState>, Json(body): Json<ChatBody>) -> 
             let outcome = execute_tool(&state, &ctx, &cfg, dry_run, name, args, true).await;
             for message in outgoing.iter_mut() {
                 if message["role"] == "tool" && message["tool_call_id"].as_str() == Some(id) {
-                    message["content"] =
-                        json!(serde_json::to_string(&outcome.result).unwrap_or_else(|_| "{}".into()));
+                    message["content"] = json!(
+                        serde_json::to_string(&outcome.result).unwrap_or_else(|_| "{}".into())
+                    );
                 }
             }
             trace.push(json!({
@@ -620,16 +619,11 @@ pub async fn chat(State(state): State<AppState>, Json(body): Json<ChatBody>) -> 
         let mut turns = 0;
         loop {
             if turns >= MAX_TURNS {
-                return Err(ApiError::bad_request(
-                    "工具调用轮次超限，请简化请求后重试",
-                ));
+                return Err(ApiError::bad_request("工具调用轮次超限，请简化请求后重试"));
             }
             turns += 1;
             let answer = ask_llm(&cfg, &outgoing, true).await?;
-            let calls = answer["tool_calls"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
+            let calls = answer["tool_calls"].as_array().cloned().unwrap_or_default();
             if calls.is_empty() {
                 reply = answer["content"].as_str().unwrap_or("").to_string();
                 messages.push(assistant_message(&answer));
@@ -651,8 +645,7 @@ pub async fn chat(State(state): State<AppState>, Json(body): Json<ChatBody>) -> 
                     .as_str()
                     .and_then(|text| serde_json::from_str(text).ok())
                     .unwrap_or_else(|| call_value["function"]["arguments"].clone());
-                let outcome =
-                    execute_tool(&state, &ctx, &cfg, dry_run, &name, &args, false).await;
+                let outcome = execute_tool(&state, &ctx, &cfg, dry_run, &name, &args, false).await;
                 let entry = json!({
                     "id": id,
                     "name": name,

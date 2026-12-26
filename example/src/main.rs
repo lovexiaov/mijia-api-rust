@@ -6,8 +6,8 @@
 //!
 //! Run: `cargo run -p mijia-web -- /path/to/auth.json`
 
-mod api;
 mod ai_config;
+mod api;
 mod assets;
 mod chat;
 mod kind;

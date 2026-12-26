@@ -84,6 +84,12 @@ strip_elf() {
     warn "no llvm-strip found; $f keeps debug info"
     return 0
   fi
+  local stripper
+  stripper="$(llvm_stripper || true)"
+  if [ -n "$stripper" ]; then
+    "$stripper" -s "$s"
+    return 0
+  fi
   strip -s "$s"
 }
 
@@ -121,6 +127,18 @@ llvm_stripper() {
   if have llvm-strip; then
     printf '%s\n' "$(command -v llvm-strip)"
     return 0
+  fi
+  if [ "$(uname -s)" = Linux ]; then
+    for c in $(ls /usr/lib/llvm-*/bin/llvm-strip 2>/dev/null | sort -V); do
+      [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+    done
+    local ndk
+    ndk="$(android_ndk || true)"
+    if [ -n "$ndk" ]; then
+      c="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+      [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+    fi
+    return 1
   fi
   [ "$(uname -s)" = Darwin ] || return 1
   ndk="$(ls -d "$HOME/Library/Android/sdk/ndk/"* 2>/dev/null | sort -V | tail -n1 || true)"
