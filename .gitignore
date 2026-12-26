@@ -16,7 +16,7 @@ auth.json
 
 # 运行期缓存（设备规格等）
 cache/
-
+.cache/
 # 本地构建镜像配置（不要提交）
 .cargo/config.toml
 

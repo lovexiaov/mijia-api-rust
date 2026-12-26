@@ -32,7 +32,7 @@ class MijiaException : RuntimeException {
  * ```
  *
  * The native library is `libmijiajni.so`, built by `tools/package.sh` and placed
- * in `jniLibs/<abi>/`. It bundles the Rust core, so no second `.so` is needed.
+ * in `jniLibs/<abi>/` together with `libmijia.so` (the Rust core). Copy both.
  */
 class MijiaClient private constructor(private var handle: Long) : AutoCloseable {
 

@@ -63,6 +63,18 @@ cd menubar
 `MIJIA_CACHE`（设备规格缓存目录，默认 `auth.json` 同级 `cache/specs`）、
 `MIJIA_DRY_RUN`（设为 `1` 时只模拟写入/动作/场景，不向设备下发）。
 
+AI 助手环境变量（OpenAI 兼容 `/chat/completions`，任意兼容服务均可）：
+`LLM_API_KEY`（必填，否则 `/api/chat` 返回 400）、
+`LLM_BASE_URL`（默认 `https://api.deepseek.com`，可换任意 OpenAI 兼容端点）、
+`LLM_MODEL`（默认 `deepseek-flash`）、
+`MIJIA_AI_ALLOW_WRITE_KINDS`（逗号分隔的设备类型白名单，如 `plug`，限制 AI 写操作范围）。
+旧的 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` 仍作为回退兼容。
+
+AI 助手抽屉右上角的 ⚙ 提供图形化配置：内置 DeepSeek / OpenAI / Kimi / 通义 / Ollama /
+自定义预设，选好填 Key 保存后**立即生效、无需重启**。配置写到凭证同级的
+`ai-config.json`（`MIJIA_AI_CONFIG` 可改路径；Unix 权限 600），优先级高于环境变量；
+`GET/PUT /api/ai/config` 只返回脱敏后的 Key。点「恢复环境变量」删除配置文件。
+
 ## 界面
 
 首页按房间分组展示设备卡片，顶部可搜索名称 / 型号 / 房间，也可一键执行米家场景。
@@ -156,7 +168,7 @@ cd menubar
 | 方法 | 路径 | 对应核心方法 |
 | --- | --- | --- |
 | `GET` | `/` | 应用页面 |
-| `GET` | `/assets/{file}` | `app.css` / `core.js` / `heroes.js` / `views.js` / `app.js` |
+| `GET` | `/assets/{file}` | `app.css` / `core.js` / `heroes.js` / `views.js` / `app.js` / `assistant.js` |
 | `GET` | `/api` | 接口索引与版本信息 |
 | `GET` | `/openapi.json` | OpenAPI 3.1 规范 |
 | `GET` | `/docs` | Swagger UI 交互文档 |
@@ -172,6 +184,10 @@ cd menubar
 | `POST` | `/api/devices/{device}/actions/{action}` | `run_action`，body 可选 `{"params": ...}` |
 | `GET` | `/api/scenes` | `list_scenes` |
 | `POST` | `/api/scenes/{scene}/run` | `run_scene` |
+| `POST` | `/api/chat` | DeepSeek Tool Calling 循环（自然语言查询/控制设备，见下） |
+| `GET` | `/api/ai/config` | 当前 AI 配置（API Key 脱敏） |
+| `PUT` | `/api/ai/config` | 更新 AI 配置；`{"reset":true}` 恢复环境变量 |
+| `GET` | `/api/ai/providers` | 内置 provider 预设列表 |
 
 `device` 可以是 `did`，也可以是唯一的设备名。
 
@@ -216,14 +232,40 @@ curl -X PUT http://127.0.0.1:8787/api/devices/主卧灯/props/brightness \
   -H 'content-type: application/json' -d '{"value": 50}'
 ```
 
+### AI 助手接口
+
+`POST /api/chat` 把 DeepSeek 的 Tool Calling 多轮调用封装成无状态端点：
+浏览器回传完整对话历史（`messages`），服务端执行工具调用循环并返回最终答复、
+更新后的历史、工具调用轨迹与待确认操作。前端的「AI 助手」抽屉就是它的客户端。
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/chat \
+  -H 'content-type: application/json' \
+  -d '{"messages":[{"role":"user","content":"列出我家的设备"}]}'
+```
+
+响应字段：`reply`（自然语言答复）、`messages`（回传给下一轮的对话历史）、
+`tool_calls`（工具调用轨迹）、`pending`（待确认的写操作）、`dry_run`。
+
+可用工具：`list_devices`、`device_info`、`get_prop`、`list_scenes`（只读）；
+`set_prop`、`run_action`、`run_scene`（写入）。
+
+安全约定：
+
+- 试运行（`MIJIA_DRY_RUN=1`）下写操作返回模拟结果，不下发设备。
+- 真实模式下写操作先返回 `pending`，浏览器必须再次带 `confirm_actions` 请求才真正执行；
+  带 `cancel: true` 则通知模型用户已取消。
+- `MIJIA_AI_ALLOW_WRITE_KINDS` 限制允许写入的设备类型（如 `plug`），查询不受限。
+- 模型最多执行 6 轮工具调用；对话历史仅保存在浏览器 localStorage。
+
 ## 实现说明
 
 - `Mijia::call` 是同步的（核心内部用 `ureq`），HTTP handler 里通过
   `tokio::task::spawn_blocking` 调用，避免阻塞异步 runtime。
 - 核心用 `Mutex<Client>` 串行化请求，因此 `Arc<Mijia>` 可以安全共享。
 - 路由按职责拆成 `state` / `api` / `assets` / `kind` 四个模块：
-  `state` 负责共享状态与统一错误，`api` 只做 JSON 映射，`assets` 在编译期嵌入前端，
-  `kind` 从 `spec_type` 推导设备模板。
+  `state` 负责共享状态与统一错误，`api` 只做 JSON 映射，`chat` 实现 AI 助手的工具调用循环，
+  `assets` 在编译期嵌入前端，`kind` 从 `spec_type` 推导设备模板。
 - HTTP 层使用 `tower-http`：gzip / brotli 压缩、120 秒超时、panic 捕获、请求追踪、
   安全响应头（`nosniff` / `X-Frame-Options` / `Referrer-Policy`）与 64 KiB 请求体上限。
   `/api` 返回接口索引，未知 `/api/*` 返回 JSON 404，其余路径返回普通 404。
@@ -234,5 +276,5 @@ curl -X PUT http://127.0.0.1:8787/api/devices/主卧灯/props/brightness \
 - 静态资源在编译期 `include_str!` 进二进制；`/assets/*` 与首页都发送
   `Cache-Control: no-store`，开发时改前端不需要清浏览器缓存。
 - 前端按职责拆成 `core.js`（状态、API、格式化）、`heroes.js`（模板）、
-  `views.js`（列表与详情）和 `app.js`（启动、路由）。没有打包器。
+  `views.js`（列表与详情）、`assistant.js`（AI 助手）和 `app.js`（启动、路由）。没有打包器。
 - 默认只监听 `127.0.0.1`。这个示例没有任何鉴权，**不要直接暴露到公网**。

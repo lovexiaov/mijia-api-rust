@@ -1,6 +1,6 @@
 [package]
 name = "mijia-core"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 description = "Xiaomi/Mijia smart-home protocol core with a stable C ABI"
 license = "GPL-3.0-or-later"
@@ -36,4 +36,5 @@ libc = "0.2"
 [profile.release]
 lto = true
 codegen-units = 1
-strip = "debuginfo"
+opt-level = "z"
+strip = "symbols"

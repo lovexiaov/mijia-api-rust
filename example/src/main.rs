@@ -7,7 +7,9 @@
 //! Run: `cargo run -p mijia-web -- /path/to/auth.json`
 
 mod api;
+mod ai_config;
 mod assets;
+mod chat;
 mod kind;
 mod state;
 
@@ -55,7 +57,7 @@ async fn main() {
         .expect("MIJIA_WEB_ADDR 不是合法的 host:port");
 
     let mijia = Mijia::new(auth.as_deref()).expect("初始化 mijia 失败");
-    let app = router(AppState::new(mijia));
+    let app = router(AppState::new(mijia, auth.as_deref()));
 
     match &auth {
         Some(path) => tracing::info!(path, "凭证"),

@@ -13,6 +13,10 @@ import {
 } from './core.js';
 import { goHome, openDevice, renderHome } from './views.js';
 import { openLogin } from './login.js';
+import {
+  closeAssistant,
+  openAssistant,
+} from './assistant.js';
 
 function renderLoading() {
   $('#view').replaceChildren(
@@ -59,6 +63,11 @@ function renderFatal(error, notify = true) {
 }
 
 function route() {
+  if (location.hash === '#assistant') {
+    openAssistant();
+    return;
+  }
+  closeAssistant();
   const match = location.hash.match(/^#device=(.+)$/);
   if (match) {
     let key = match[1];
@@ -124,6 +133,8 @@ async function loadData() {
 }
 
 function boot() {
+  $('#ai-entry').addEventListener('click', () => openAssistant());
+
   $('#brand').addEventListener('click', (event) => {
     event.preventDefault();
     goHome(true);

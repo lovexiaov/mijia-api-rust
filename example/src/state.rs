@@ -9,9 +9,13 @@ use axum::Json;
 use mijia::Mijia;
 use serde_json::{json, Value};
 
+use crate::ai_config::AiConfigStore;
+
 #[derive(Clone)]
 pub struct AppState {
     pub mijia: Arc<Mijia>,
+    /// Persisted AI provider settings (file overrides env, hot-reloaded).
+    pub ai_config: Arc<AiConfigStore>,
     /// Last values seen per device/property.
     ///
     /// The Xiaomi cloud round-trip is ~0.5s per property, so a cold page would
@@ -24,9 +28,10 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(mijia: Mijia) -> Self {
+    pub fn new(mijia: Mijia, auth_path: Option<&str>) -> Self {
         Self {
             mijia: Arc::new(mijia),
+            ai_config: Arc::new(AiConfigStore::new(auth_path)),
             cache: Arc::new(RwLock::new(HashMap::new())),
             keys: Arc::new(RwLock::new(HashMap::new())),
         }

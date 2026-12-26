@@ -7,7 +7,7 @@
 把米家（米家 API / miot-spec）协议**实现一次**，编译成动态库，通过稳定的 **C ABI（JSON in / JSON out）**
 被 Python / Node / C / 任何支持 FFI 的语言调用。
 
-> **状态**：`0.2.5`，早期版本，接口仍可能调整。
+> **状态**：`0.2.6`，早期版本，接口仍可能调整。
 >
 > **上游对应版本**：[`Do1e/mijia-api`](https://github.com/Do1e/mijia-api) @
 > `2cc61f2e4ae21d9e3736e450c968bbe53c87ebd1`（`5.0.0`）。
@@ -207,6 +207,15 @@ with Mijia() as m:                    # 走 MIJIA_AUTH / 默认路径
     print(m.call("get_prop", device="温湿度计", prop="temperature"))
 ```
 
+默认加载 `target/release/` 下的动态库（macOS `libmijia.dylib` / Linux `libmijia.so` /
+Windows `mijia.dll`）。使用分发包时指定 `MIJIA_LIB`：
+
+```bash
+MIJIA_LIB=/path/to/libmijia.dylib python3 bindings/python/cli.py raw ping '{}'
+```
+
+也可以 `Mijia(auth_path, lib_path="/path/to/libmijia.so")`。
+
 ### Node
 
 ```bash
@@ -215,6 +224,9 @@ npm i
 node demo.js
 ```
 
+与 Python 相同，默认加载 `target/release/` 下的动态库；用 `MIJIA_LIB` 指向分发包中的
+`libmijia.dylib` / `libmijia.so` / `mijia.dll`。
+
 ### C
 
 ```bash
@@ -222,10 +234,22 @@ clang -O2 -I include bindings/c/demo.c -L target/release -lmijia -o /tmp/mijia_d
 DYLD_LIBRARY_PATH=target/release /tmp/mijia_demo "$MIJIA_AUTH" ping '{}'
 ```
 
+分发包里按平台选用：
+
+| 平台 | 动态库（运行时加载） | 静态库 / 导入库（编译链接） |
+| --- | --- | --- |
+| macOS | `lib/libmijia.dylib` | `lib/libmijia.a` |
+| Linux | `lib/<arch>/libmijia.so` | `lib/<arch>/libmijia.a` |
+| Windows | `lib/mijia.dll` | `lib/libmijia.dll.a`（GNU）、`lib/mijia.dll.lib` / `lib/mijia.lib`（MSVC） |
+
+macOS 用 `DYLD_LIBRARY_PATH`、Linux 用 `LD_LIBRARY_PATH`、Windows 把 `mijia.dll`
+放到可执行文件同目录或 `PATH` 中即可；静态链接则加 `include/mijia.h` 与对应 `.a`。
+
 ### Android
 
-`tools/package.sh --targets android` 产出 `jniLibs/<abi>/libmijiajni.so`（Rust 核心 + JNI shim）
-和 Kotlin 源码 `kotlin/io/github/lovexiaov/mijia/MijiaClient.kt`。详见
+`tools/package.sh --targets android` 产出 `jniLibs/<abi>/libmijiajni.so`（JNI shim）
+与 `jniLibs/<abi>/libmijia.so`（Rust 核心，共享同一份实现），以及 Kotlin 源码
+`kotlin/io/github/lovexiaov/mijia/MijiaClient.kt`。两个 `.so` 需一起拷贝。详见
 [`bindings/android/README.md`](bindings/android/README.md)。
 
 ```kotlin
@@ -253,6 +277,9 @@ let devices = try mijia.listDevices()
 let temperature = try mijia.getProp(device: "温湿度计", prop: "temperature")
 try mijia.setProp(device: "客厅灯", prop: "on", value: true)
 ```
+
+详细使用说明与各库文件职责见 [`bindings/android/README.md`](bindings/android/README.md)
+与 [`bindings/ios/README.md`](bindings/ios/README.md)。
 
 ### Web 示例
 
@@ -288,6 +315,40 @@ cargo run -p mijia-web -- /path/to/auth.json
 并支持优雅退出；`/api` 返回接口索引，未知接口统一返回 JSON 404。
 支持 `#device=<did>` 深链与浏览器前进 / 后退。默认只监听 `127.0.0.1`，示例本身没有鉴权，
 不要直接暴露到公网。详见 [`example/README.md`](example/README.md)。
+
+#### AI 助手（自然语言控制）
+
+控制台顶栏的「AI 助手」按钮会打开右侧对话抽屉（深链 `#assistant`），可以用自然语言
+查询设备、读写属性和运行场景。后端是 `POST /api/chat`，把模型与设备工具之间的多轮
+调用封装成一个无状态端点：浏览器回传完整对话历史，服务端执行工具调用循环
+（工具调用轨迹会原样展示在对话里）。
+
+后端使用 OpenAI 兼容的 `/chat/completions` 协议，任意兼容服务都能接（OpenAI、通义千问、
+Kimi、DeepSeek、Ollama、vLLM 等）。可以在 AI 助手抽屉右上角的设置面板里选择 provider
+预设、填写 Key 并立即生效（配置保存在凭证同级的 `ai-config.json`，权限 600，接口只返回脱敏 Key）；
+也可以用环境变量作初始/回退配置：
+
+```bash
+export LLM_API_KEY=sk-...             # 必填，否则 /api/chat 返回 400
+export LLM_BASE_URL=https://api.openai.com/v1  # 可选，OpenAI 兼容端点，默认 DeepSeek
+export LLM_MODEL=gpt-4o-mini          # 可选，默认 deepseek-flash
+export MIJIA_AI_ALLOW_WRITE_KINDS=plug  # 可选，限制写操作设备类型（逗号分隔）
+./start.sh --dry-run                  # 首次体验强烈建议：写操作只模拟、不下发
+```
+
+例如接本地 Ollama：`LLM_API_KEY=ollama LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=qwen2.5`。
+`MIJIA_AI_CONFIG` 可指定配置文件路径。旧的 `DEEPSEEK_*` 变量仍作为回退兼容，但建议改用通用名。
+配置文件优先级高于环境变量；点「恢复环境变量」会删除配置文件回到环境变量配置。
+
+安全设计：
+
+- 试运行模式下所有写操作返回模拟结果，不会真动设备；真实模式下写操作必须经用户在
+  抽屉里点「确认执行」才会下发，点「取消」会通知模型并终止执行。
+- `MIJIA_AI_ALLOW_WRITE_KINDS` 可把写操作限制在指定设备类型（如仅 `plug` 插座）；
+  不设置则不做类型限制，其他类型仍可查询。
+- 模型最多执行 6 轮工具调用，避免异常情况下反复调用；工具参数里的设备名由后端
+  对照设备清单解析，写操作按设备类型做白名单校验。
+- 对话历史保存在浏览器 localStorage，示例服务没有鉴权，请勿暴露到公网。
 
 ### macOS 菜单栏应用
 
@@ -371,29 +432,47 @@ cargo build --release --target x86_64-apple-darwin
 TARGETS=android ./tools/package.sh      # 也可以用环境变量
 ```
 
-产物在 `dist/`，每个平台一个 `tar.gz`，内含 `lib/`、`include/mijia.h`、`VERSION`：
+产物在 `dist/`，每个平台一个 `tar.xz`（`COMPRESS=gz` 时为 `tar.gz`），内含 `include/mijia.h`、`VERSION` 与对应平台的库文件。默认剔除 bitcode、DWARF 与本地符号，只保留 C ABI 导出符号；`xz` 压缩比 `gzip` 再省约一半，解压稍慢：
+
+### 每个平台该用哪个 lib
+
+| 平台 | 文件 | 用途与用法 |
+| --- | --- | --- |
+| macOS | `lib/libmijia.dylib` | **动态库（推荐）**：arm64 + x86_64 通用，`ctypes` / `koffi` / C `-lmijia` 直接加载；放到可执行文件旁或设 `DYLD_LIBRARY_PATH` |
+| macOS | `lib/libmijia.a` | 静态库：C / Swift 链接进可执行文件时用，加 `-I include`；已去 bitcode/DWARF |
+| iOS | `swift/Artifacts/MijiaCore.xcframework` | **唯一需要的库**：静态 XCFramework（device arm64 + simulator arm64/x86_64），含 `module.modulemap`；SwiftPM 引 `swift/` 或 Xcode 拖入并选 *Do Not Embed*，不要用 `libmijia.a` 手工链接 |
+| Android | `jniLibs/<abi>/libmijia.so` | **Rust 核心（C ABI）**：必须放进 `jniLibs/<abi>/`，供 `libmijiajni.so` 加载；也可被自写 JNI 直接 `dlopen` |
+| Android | `jniLibs/<abi>/libmijiajni.so` | **JNI shim（约 6 KB）**：`System.loadLibrary("mijiajni")` 加载它，带 `RUNPATH=$ORIGIN` 从同目录找 `libmijia.so`；两个 `.so` 必须成对拷贝 |
+| Linux | `lib/<arch>/libmijia.so` | **动态库（推荐）**：glibc 2.17，`ctypes` / `koffi` / C `-lmijia` 加载；运行时设 `LD_LIBRARY_PATH` 或放系统库路径 |
+| Linux | `lib/<arch>/libmijia.a` | 静态库：C / Rust 静态链接，加 `-I include` |
+| Windows | `lib/mijia.dll` | **动态库（推荐）**：`ctypes` / `koffi` / C 运行时加载；放到 exe 同目录或 `PATH` |
+| Windows | `lib/libmijia.dll.a` / `lib/mijia.dll.lib` / `lib/mijia.lib` | 导入库 / 静态库：GNU 用 `.dll.a`，MSVC 用 `.dll.lib`（导入）或 `.lib`（静态），配 `include/mijia.h` |
+
+所有动态库只导出 5 个 C ABI 符号（`mijia_abi_version` / `mijia_new` / `mijia_call` /
+`mijia_free` / `mijia_free_string`）；Android 的 `libmijiajni.so` 另导出 4 个 JNI 入口。
 
 | 包 | 内容 | 所需工具链 |
 | --- | --- | --- |
-| `mijia-core-<v>-macos-universal.tar.gz` | `libmijia.dylib`（arm64 + x86_64）、`libmijia.a` | macOS + Xcode |
-| `mijia-core-<v>-ios.tar.gz` | `swift/`（SwiftPM 包）、`MijiaCore.xcframework`（device + simulator） | macOS + Xcode |
-| `mijia-core-<v>-android.tar.gz` | `jniLibs/{arm64-v8a,armeabi-v7a,x86,x86_64}/libmijiajni.so`、Kotlin 源码、原始 `libmijia.so` | Android NDK |
-| `mijia-core-<v>-linux.tar.gz` | `lib/{x86_64,aarch64}/libmijia.{so,a}`（glibc 2.17） | Linux 主机，或 `cargo-zigbuild` + `zig` |
-| `mijia-core-<v>-windows-x86_64-<abi>.tar.gz` | `mijia.dll` + 导入库 + `mijia.lib`，`<abi>` 为 `msvc` 或 `gnu` | Windows 主机 / `cargo-xwin`（MSVC）、`mingw-w64`（GNU） |
+| `mijia-core-<v>-macos-universal.tar.xz` | `libmijia.dylib`（arm64 + x86_64）、`libmijia.a` | macOS + Xcode |
+| `mijia-core-<v>-ios.tar.xz` | `swift/`（SwiftPM 包，内含 `MijiaCore.xcframework`，device + simulator） | macOS + Xcode |
+| `mijia-core-<v>-android.tar.xz` | `jniLibs/{arm64-v8a,armeabi-v7a,x86,x86_64}/{libmijiajni,libmijia}.so`、Kotlin 源码 | Android NDK |
+| `mijia-core-<v>-linux.tar.xz` | `lib/{x86_64,aarch64}/libmijia.{so,a}`（glibc 2.17） | Linux 主机，或 `cargo-zigbuild` + `zig` |
+| `mijia-core-<v>-windows-x86_64-<abi>.tar.xz` | `mijia.dll` + 导入库 + `mijia.lib`，`<abi>` 为 `msvc` 或 `gnu` | Windows 主机 / `cargo-xwin`（MSVC）、`mingw-w64`（GNU） |
 
 - 同时生成 `dist/SHA256SUMS`。
 - 缺工具链的平台会**明确 skip 并打印原因**，不会产出半成品。
 - Windows 分两种 ABI：CI 的 Windows runner 产出 `msvc`；本地用 mingw-w64 产出 `gnu`。
   DLL 都可被 Python `ctypes` / Node `koffi` 直接加载；MSVC 的 C/C++ 工程建议用 `msvc` 包。
 - macOS 的 dylib 会先做逐架构对齐修补再 `lipo`，合并后重新签名。
-- Android 的 `libmijiajni.so` 把 Rust 静态库和 JNI shim 合成一个文件；arm64 / x86_64
-  使用 16 KB 页对齐，满足 Android 15+ 要求。
-- iOS 的 XCFramework 内嵌 `module.modulemap`，`swift/` 里是可直接引用的本地 SwiftPM 包。
+- Android 的 `libmijiajni.so` 动态链接同目录的 `libmijia.so`（`$ORIGIN`），避免每个 ABI
+  重复打包 Rust 核心；arm64 / x86_64 使用 16 KB 页对齐，满足 Android 15+ 要求。
+- iOS 的 XCFramework 内嵌 `module.modulemap`，`swift/` 里是可直接引用的本地 SwiftPM 包；不再额外复制 `ios/lib/*.a`。
+- 所有静态库与动态库都会 strip 掉 bitcode / DWARF / 本地符号（保留 5 个 `mijia_*` 导出符号）；Android 的 JNI 库额外带 `--gc-sections -s`。
 
 发布时打 tag 即可：
 
 ```bash
-git tag v0.2.5 && git push origin v0.2.5
+git tag v0.2.6 && git push origin v0.2.6
 ```
 
 `.github/workflows/release.yml` 会在 macOS / Linux / Windows 原生 runner 上分别构建，
@@ -459,7 +538,7 @@ git tag v0.2.5 && git push origin v0.2.5
 | --- | --- |
 | 仓库 | [lovexiaov/mijia-api-rust](https://github.com/lovexiaov/mijia-api-rust) |
 | 问题反馈 | [GitHub Issues](https://github.com/lovexiaov/mijia-api-rust/issues) |
-| 当前版本 | `0.2.5`（早期版本，接口仍可能调整） |
+| 当前版本 | `0.2.6`（早期版本，接口仍可能调整） |
 | 上游参考 | [`Do1e/mijia-api`](https://github.com/Do1e/mijia-api) `5.0.0` @ `2cc61f2` |
 | C ABI | v1，5 个导出符号 |
 | 发布产物 | [GitHub Releases](https://github.com/lovexiaov/mijia-api-rust/releases) |
@@ -482,4 +561,3 @@ git tag v0.2.5 && git push origin v0.2.5
 - [Home Assistant](https://www.home-assistant.io/)：设备实体抽象与交互方式参考。
 - 依赖与工具：`ureq`、`rustls`、`serde` / `serde_json`、`chrono`、`axum`、`tokio`、
   `koffi`，以及 GitHub Actions 与各平台原生工具链。
-

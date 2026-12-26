@@ -8,6 +8,8 @@
     <string>米家菜单栏</string>
     <key>CFBundleExecutable</key>
     <string>MijiaMenuBar</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
     <string>dev.mijia.menubar</string>
     <key>CFBundleInfoDictionaryVersion</key>

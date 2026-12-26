@@ -13,6 +13,7 @@ const HEROES_JS: &str = include_str!("../assets/heroes.js");
 const VIEWS_JS: &str = include_str!("../assets/views.js");
 const APP_JS: &str = include_str!("../assets/app.js");
 const LOGIN_JS: &str = include_str!("../assets/login.js");
+const ASSISTANT_JS: &str = include_str!("../assets/assistant.js");
 
 pub async fn index() -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Html(INDEX)).into_response()
@@ -26,6 +27,7 @@ pub async fn asset(Path(file): Path<String>) -> Response {
         "views.js" => (VIEWS_JS, "text/javascript; charset=utf-8"),
         "app.js" => (APP_JS, "text/javascript; charset=utf-8"),
         "login.js" => (LOGIN_JS, "text/javascript; charset=utf-8"),
+        "assistant.js" => (ASSISTANT_JS, "text/javascript; charset=utf-8"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
 

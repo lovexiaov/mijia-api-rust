@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-26
+
+### Changed
+
+- 发布库瘦身：`opt-level = "z"` + `strip = "symbols"`，移除 Apple bitcode / DWARF /
+  本地符号，只保留 5 个 C ABI 导出符号（Apple 静态库单独用 `opt-level = 3` 以获得更小体积）。
+- Android JNI shim（`libmijiajni.so`，约 6 KB）改为动态链接同目录的 `libmijia.so`
+  （`RUNPATH=$ORIGIN`），不再每个 ABI 静态重复一份 Rust 核心；使用时两个 `.so` 需一起拷贝。
+- 分发包去掉 iOS 的重复静态库副本与空目录，默认改用 `tar.xz` 压缩
+  （`COMPRESS=gz` 可切回 gzip）；五个平台真实库总量约 111 MB → 89 MB，压缩包 25 MB → 17.6 MB。
+- Web 控制台新增 AI 助手（OpenAI 兼容 tool-calling，写操作二次确认）、menubar 应用图标
+  与相关示例资源更新。
+
+### Documentation
+
+- README 新增「每个平台该用哪个 lib」对照表，以及 Python / Node / C 加载分发包的方法。
+- `bindings/android/README.md` 说明双 `.so` 加载机制与自写 JNI 的用法；
+  `bindings/ios/README.md` 移除已不存在的 `lib/libmijia-ios-*.a` 路径。
+
 ## [0.2.5] - 2026-12-16
 
 ### Added
@@ -155,7 +174,8 @@
 - macOS 27 工具链兼容：修复 `ld64` 生成的字符串池未对齐导致 `dlopen` 失败的问题。
 - 跨平台：Unix 使用 `localtime_r` 读取 DST，Windows 回退为无 DST。
 
-[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/lovexiaov/mijia-api-rust/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.6
 [0.2.5]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.5
 [0.2.4]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.4
 [0.2.3]: https://github.com/lovexiaov/mijia-api-rust/releases/tag/v0.2.3

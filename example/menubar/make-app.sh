@@ -63,10 +63,11 @@ APP_BIN="$BIN_DIR/$APP_NAME"
 APP="$OUT/$APP_NAME.app"
 say "组装 $APP"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$APP_BIN" "$APP/Contents/MacOS/$APP_NAME"
 cp Info.plist "$APP/Contents/Info.plist"
+[ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
 
 PLIST="$APP/Contents/Info.plist"

@@ -31,6 +31,19 @@ pub fn router() -> Router<AppState> {
         .route("/scenes/{scene}/run", post(run_scene))
         .route("/login/begin", post(login_begin))
         .route("/login/poll", post(login_poll))
+        .route("/chat", post(crate::chat::chat))
+        .route("/ai/config", get(crate::ai_config::get_config).put(crate::ai_config::put_config))
+        .route("/ai/providers", get(ai_providers))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/ai/providers",
+    tag = "ai",
+    responses((status = 200, description = "内置 provider 预设", body = Object))
+)]
+async fn ai_providers() -> Json<Value> {
+    Json(json!({ "providers": crate::ai_config::presets() }))
 }
 
 /// Machine-readable OpenAPI 3.1 spec for all endpoints above.
@@ -47,7 +60,8 @@ pub fn router() -> Router<AppState> {
         (name = "properties", description = "属性读写"),
         (name = "history", description = "统计与历史数据"),
         (name = "scenes", description = "场景管理"),
-        (name = "auth", description = "扫码登录")
+        (name = "auth", description = "扫码登录"),
+        (name = "ai", description = "AI 助手 provider 配置")
     ),
     paths(
         api_index,
@@ -65,6 +79,9 @@ pub fn router() -> Router<AppState> {
         run_scene,
         login_begin,
         login_poll,
+        ai_providers,
+        crate::ai_config::get_config,
+        crate::ai_config::put_config,
     ),
     components(schemas(SetPropsBody, SetBody, ActionBody, LoginPollBody)),
 )]

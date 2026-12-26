@@ -7,14 +7,15 @@ swift/
 ├── Package.swift
 ├── Artifacts/MijiaCore.xcframework   # device + simulator, static library
 └── Sources/Mijia/Mijia.swift
-MijiaCore.xcframework -> swift/Artifacts/MijiaCore.xcframework
-lib/libmijia-ios-arm64.a
-lib/libmijia-ios-simulator.a
-include/mijia.h                       # plus module.modulemap
+include/mijia.h                       # plus module.modulemap, for C / ObjC callers
 ```
 
-The XCFramework carries `module.modulemap`, so `import MijiaCore` works in Swift
-without a bridging header.
+`swift/Artifacts/MijiaCore.xcframework` is the **only library you need** for the
+Swift package: it contains `ios-arm64/libmijia.a` (device) and
+`ios-arm64_x86_64-simulator/libmijia.a` (simulator), each with `Headers/`
+(`mijia.h` + `module.modulemap`). It carries `module.modulemap`, so
+`import MijiaCore` works in Swift without a bridging header. There is no dynamic
+library on iOS — do not embed/sign it.
 
 ## Setup
 
@@ -25,7 +26,7 @@ Add `swift/` as a local package:
 ```swift
 // Package.swift of your app
 dependencies: [
-    .package(name: "Mijia", path: "../mijia-core-0.2.5-ios/swift"),
+    .package(name: "Mijia", path: "../mijia-core-0.2.6-ios/swift"),
 ],
 targets: [
     .target(name: "App", dependencies: [.product(name: "Mijia", package: "Mijia")]),
@@ -37,8 +38,9 @@ In Xcode: **File → Add Package Dependencies → Add Local…**, select `swift/
 ### Manual
 
 Drag `MijiaCore.xcframework` and `Sources/Mijia/Mijia.swift` into the app target.
-Set **Embed & Sign** only if you later switch to a dynamic library; the shipped
-build is static, so *Do Not Embed* is correct.
+Choose **Do Not Embed** — the shipped build is static. If calling the C ABI from
+Objective-C / Swift directly instead of `Mijia.swift`, add `include/mijia.h`
+(with `module.modulemap`) to the target's Header Search Paths and `import MijiaCore`.
 
 ## Usage
 

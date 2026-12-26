@@ -3,18 +3,29 @@
 Kotlin shell over the Rust core. The package ships:
 
 ```
-jniLibs/<abi>/libmijiajni.so     # Rust core + JNI shim, one file per ABI
+jniLibs/<abi>/libmijiajni.so     # JNI shim (~6 KB), depends on libmijia.so
+jniLibs/<abi>/libmijia.so        # Rust core (C ABI), shared by all consumers
 kotlin/io/github/lovexiaov/mijia/MijiaClient.kt
-lib/<abi>/libmijia.so            # raw C ABI, if you want your own JNI layer
 include/mijia.h
 ```
+
+**Copy the entire `jniLibs/` directory** so both `.so` files land in the same
+ABI directory. `libmijiajni.so` is loaded by `System.loadLibrary("mijiajni")`
+and resolves `libmijia.so` from its own directory via `RUNPATH=$ORIGIN`. If you
+only copy `libmijiajni.so`, loading fails with `dlopen failed: library
+"libmijia.so" not found`.
+
+If you write your own JNI instead of the Kotlin shell, load `libmijia.so`
+directly against `include/mijia.h` (5 C ABI functions); `libmijiajni.so` is
+not needed.
 
 `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` are built against API 21. The
 `arm64-v8a` library is linked with 16 KB page alignment for Android 15+.
 
 ## Setup
 
-1. Copy `jniLibs/` into `app/src/main/jniLibs/` (or point `sourceSets` at it).
+1. Copy the whole `jniLibs/` (both `libmijia.so` and `libmijiajni.so` per ABI)
+   into `app/src/main/jniLibs/` (or point `sourceSets` at it).
 2. Copy `kotlin/` into `app/src/main/java/` (or add it as a source directory).
 3. Ship `auth.json` with the app — Android has no `$HOME`, so pass an explicit
    path:
